@@ -1,0 +1,247 @@
+// The player's inputs, gathered each frame into one intent (see read): the keys and the mouse
+// (its moves while the pointer is locked to the view), and the gamepad chosen in Controls →
+// Gamepad. While Options is open, the gamepad steps through it instead (as earth-threejs's:
+// the D-pad or a stick steps, A presses, B goes back, Start opens and closes it); while a card is
+// up (a round's result, the leaderboard), A, B and X are the card's, LB / RB its tabs (cardNav).
+//
+// Bow controls:
+//   Mouse: hold the left button to raise the bow and pull back; let go to loose. The right button
+//     lets the bow down (no shot) until the left is let go.
+//   Gamepad: hold L2 to raise the bow; with it up, hold R2 to pull back; let go of R2 to loose.
+//     Let go of L2 first and the bow comes down, no shot.
+
+import { MENU_TOGGLE, menuNav, menuPointer } from '../menu.js';
+
+const DEAD = 0.15;
+const STEP_AT = 0.6;
+const REPEAT_DELAY = 0.4;
+const REPEAT_EVERY = 0.11;
+
+// standard mapping
+const A = 0;
+const B = 1;
+const X = 2;
+const LB = 4;
+const RB = 5;
+const L2 = 6;
+const R2 = 7;
+const START = 9;
+const L3 = 10;
+const UP = 12;
+const DOWN = 13;
+const LEFT = 14;
+const RIGHT = 15;
+
+const MOUSE_DEG_PER_PX = 0.11;
+const STICK_YAW_DPS = 200;
+const STICK_PITCH_DPS = 130;
+
+/** What a card shows does on the pad's A / B (set by App.jsx while a card is up). */
+export const cardNav = { primary: null, secondary: null, tertiary: null, prev: null, next: null };
+
+const live = (v) => (Math.abs(v) < DEAD ? 0 : (Math.sign(v) * (Math.abs(v) - DEAD)) / (1 - DEAD));
+
+export class Input {
+  constructor(element) {
+    this.element = element;
+    this.keys = new Set();
+    this.mouse = { dx: 0, dy: 0, left: false, blocked: false };
+    this.padWas = [];
+    this.held = {};
+    this.padId = 'auto';
+    this.pad = null;
+    this.onKey = (e) => {
+      if (e.target.closest?.('input, textarea, select')) return;
+      if (e.type === 'keydown') {
+        if (menuPointer.over && /^(Key[WASD]|Arrow)/.test(e.code)) return; // (they work the menu)
+        this.keys.add(e.code);
+      } else this.keys.delete(e.code);
+    };
+    this.onBlur = () => {
+      this.keys.clear();
+      this.mouse.left = false;
+    };
+    this.onMove = (e) => {
+      if (document.pointerLockElement !== element) return;
+      // (a big jump is the browser's glitch when the lock starts: dropped)
+      if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
+      this.mouse.dx += e.movementX;
+      this.mouse.dy += e.movementY;
+    };
+    this.onDown = (e) => {
+      if (document.pointerLockElement !== element) return;
+      if (e.button === 0) {
+        this.mouse.left = true;
+        this.mouse.blocked = false;
+      }
+      if (e.button === 2 && this.mouse.left) this.mouse.blocked = true;
+    };
+    this.onUp = (e) => {
+      if (e.button === 0) {
+        this.mouse.left = false;
+        this.mouse.blocked = false;
+      }
+    };
+    this.onLock = () => {
+      if (document.pointerLockElement !== element) this.mouse.left = false;
+    };
+    this.noMenu = (e) => e.preventDefault();
+    window.addEventListener('keydown', this.onKey);
+    window.addEventListener('keyup', this.onKey);
+    window.addEventListener('blur', this.onBlur);
+    document.addEventListener('mousemove', this.onMove);
+    document.addEventListener('mousedown', this.onDown);
+    document.addEventListener('mouseup', this.onUp);
+    document.addEventListener('pointerlockchange', this.onLock);
+    element.addEventListener('contextmenu', this.noMenu);
+  }
+
+  dispose() {
+    window.removeEventListener('keydown', this.onKey);
+    window.removeEventListener('keyup', this.onKey);
+    window.removeEventListener('blur', this.onBlur);
+    document.removeEventListener('mousemove', this.onMove);
+    document.removeEventListener('mousedown', this.onDown);
+    document.removeEventListener('mouseup', this.onUp);
+    document.removeEventListener('pointerlockchange', this.onLock);
+    this.element.removeEventListener('contextmenu', this.noMenu);
+  }
+
+  get locked() {
+    return document.pointerLockElement === this.element;
+  }
+
+  lock() {
+    if (this.locked) return;
+    try {
+      const p = this.element.requestPointerLock?.({ unadjustedMovement: true });
+      p?.catch?.(() => this.element.requestPointerLock?.()?.catch?.(() => {}));
+    } catch {
+      // (not allowed now: the next click on the view will)
+    }
+  }
+
+  unlock() {
+    if (this.locked) document.exitPointerLock();
+  }
+
+  /** The pad to read: the one chosen (by its id), or the first connected (a standard one first). */
+  findPad() {
+    const pads = [...(navigator.getGamepads?.() ?? [])].filter((p) => p?.connected);
+    if (this.padId !== 'auto') return pads.find((p) => p.id === this.padId) ?? null;
+    return pads.find((p) => p.mapping === 'standard') ?? pads[0] ?? null;
+  }
+
+  /** A buzz on the pad: `strong` and `weak` 0..1, for `ms`. */
+  rumble(strong, weak, ms) {
+    const act = this.pad?.vibrationActuator;
+    if (!act || (strong <= 0 && weak <= 0)) return;
+    act.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, strong), weakMagnitude: Math.min(1, weak) }).catch?.(() => {});
+  }
+
+  /**
+   * This frame's intent (`dt` s): { move: { x (right), y (forward) }, run, look: { yaw, pitch }
+   * (degrees, + left / up; the mouse's and the right stick's), draw (the bow wanted up), pull
+   * (pulling back), source ('mouse' | 'pad': whose draw it is), pad (the pad read, or null) }.
+   * `opts`: { sensitivity, invertY, drawn (the bow is up: finer turning), zoom (field of view now
+   * / as usual) }.
+   */
+  read(dt, opts) {
+    const pad = this.findPad();
+    this.pad = pad;
+    const k = this.keys;
+    const intent = {
+      move: { x: (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0), y: (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0) },
+      run: k.has('ShiftLeft') || k.has('ShiftRight'),
+      look: { yaw: 0, pitch: 0 },
+      draw: this.mouse.left && !this.mouse.blocked,
+      pull: this.mouse.left && !this.mouse.blocked,
+      cancel: this.mouse.blocked, // (the right button: let down, no shot)
+      source: 'mouse',
+      pad,
+    };
+    const invert = opts.invertY ? -1 : 1;
+    const mouseScale = MOUSE_DEG_PER_PX * opts.sensitivity * opts.zoom;
+    intent.look.yaw -= this.mouse.dx * mouseScale;
+    intent.look.pitch -= this.mouse.dy * mouseScale * invert;
+    this.mouse.dx = this.mouse.dy = 0;
+    if (!pad) {
+      this.padWas = [];
+      return intent;
+    }
+    const pressed = pad.buttons.map((b) => b.pressed);
+    const before = this.padWas;
+    const down = (i) => pressed[i] && !before[i];
+    this.padWas = pressed;
+    if (down(START)) menuNav.select?.(MENU_TOGGLE);
+    const [lx = 0, ly = 0, rx = 0, ry = 0] = pad.axes;
+    if (menuNav.open) {
+      this.menuSteps(pad, pressed, down, dt);
+      return intent;
+    }
+    this.releaseSteps();
+    if (down(A)) cardNav.primary?.();
+    if (down(B)) cardNav.secondary?.();
+    if (down(X)) cardNav.tertiary?.();
+    if (down(LB)) cardNav.prev?.();
+    if (down(RB)) cardNav.next?.();
+    const mx = live(lx);
+    const my = -live(ly);
+    if (mx || my) {
+      intent.move.x = mx;
+      intent.move.y = my;
+    }
+    if (pressed[L3]) intent.run = true;
+    // the right stick: a curve, for fine aim near the middle; slower with the bow up
+    const curve = (v) => Math.sign(v) * Math.abs(v) ** 1.8;
+    const slow = opts.drawn ? 0.45 : 1;
+    intent.look.yaw -= curve(live(rx)) * STICK_YAW_DPS * opts.sensitivity * slow * dt;
+    intent.look.pitch -= curve(live(ry)) * STICK_PITCH_DPS * opts.sensitivity * slow * dt * invert;
+    const l2 = (pad.buttons[L2]?.value ?? 0) > 0.3 || pad.buttons[L2]?.pressed;
+    const r2 = (pad.buttons[R2]?.value ?? 0) > 0.3 || pad.buttons[R2]?.pressed;
+    if (l2 || !intent.draw) {
+      // (the pad's draw, unless the mouse is holding one)
+      if (l2 || this.padDrawing) {
+        intent.draw = l2;
+        intent.pull = l2 && r2;
+        intent.source = 'pad';
+      }
+    }
+    this.padDrawing = l2;
+    return intent;
+  }
+
+  /** Options open: the D-pad and the sticks step through it, A presses, B goes back. */
+  menuSteps(pad, pressed, down, dt) {
+    const [lx = 0, ly = 0, rx = 0, ry = 0] = pad.axes;
+    if (down(A)) menuNav.act?.('press');
+    if (down(B)) menuNav.act?.('back');
+    const stick = (x, y) => (Math.max(Math.abs(x), Math.abs(y)) < STEP_AT ? null : Math.abs(y) >= Math.abs(x) ? (y < 0 ? 'up' : 'down') : x < 0 ? 'left' : 'right');
+    const sticks = [stick(lx, ly), stick(rx, ry)];
+    const dirs = { up: pressed[UP], down: pressed[DOWN], left: pressed[LEFT], right: pressed[RIGHT] };
+    for (const dir of Object.keys(dirs)) {
+      const on = dirs[dir] || sticks.includes(dir);
+      if (!on) {
+        if (this.held[dir] != null) menuNav.act?.(dir, { release: true });
+        delete this.held[dir];
+        continue;
+      }
+      if (this.held[dir] == null) {
+        this.held[dir] = 0;
+        menuNav.act?.(dir);
+        continue;
+      }
+      const was = this.held[dir];
+      this.held[dir] += dt;
+      const n = (t) => (t < REPEAT_DELAY ? 0 : Math.floor((t - REPEAT_DELAY) / REPEAT_EVERY) + 1);
+      if (n(this.held[dir]) > n(was)) menuNav.act?.(dir, { repeat: true });
+    }
+  }
+
+  releaseSteps() {
+    for (const dir of Object.keys(this.held)) {
+      menuNav.act?.(dir, { release: true });
+      delete this.held[dir];
+    }
+  }
+}

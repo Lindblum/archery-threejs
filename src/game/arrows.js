@@ -1,0 +1,159 @@
+// Arrows in flight: each falls under gravity, turned along its flight, and is checked each frame
+// along the stretch it travelled against the targets' faces and bosses, the trees, the walls
+// (hedges, stone, the tower's deck), the earth banks and the ground. Where it strikes it sticks, its tip sunk in (in a target, it moves with it), and
+// stays for the rest of the round: arrows are only gathered up when a new round starts.
+
+import * as THREE from 'three';
+import { makeArrowMesh } from './bow.js';
+import { BOSS_RADIUS, FACE_HEIGHT } from './course.js';
+
+export const GRAVITY = 9.81;
+const SINK = 0.12; // m an arrow's tip goes in
+const GROUND_TILT = (28 * Math.PI) / 180; // an arrow in the ground leans at least this far from flat
+
+const FORWARD = new THREE.Vector3(0, 0, -1);
+const a = new THREE.Vector3();
+const b = new THREE.Vector3();
+const dir = new THREE.Vector3();
+
+export class Arrows {
+  constructor(scene) {
+    this.scene = scene;
+    this.list = []; // { mesh, pos, vel, launch, flying, age }
+  }
+
+  /** Looses an arrow from `pos` at `vel` (m/s). */
+  fire(pos, vel) {
+    const mesh = makeArrowMesh();
+    this.scene.add(mesh);
+    const arrow = { mesh, pos: pos.clone(), vel: vel.clone(), launch: pos.clone(), flying: true, age: 0 };
+    this.orient(arrow);
+    this.list.push(arrow);
+    return arrow;
+  }
+
+  orient(arrow) {
+    arrow.mesh.position.copy(arrow.pos);
+    arrow.mesh.quaternion.setFromUnitVectors(FORWARD, dir.copy(arrow.vel).normalize());
+  }
+
+  remove(arrow) {
+    arrow.mesh.removeFromParent();
+    arrow.mesh.traverse((o) => o.geometry?.dispose());
+    this.list.splice(this.list.indexOf(arrow), 1);
+  }
+
+  clear() {
+    while (this.list.length) this.remove(this.list[0]);
+  }
+
+  /**
+   * Moves the flying arrows on by `dt` s. `world`: { targets, trees }. `onHit(arrow, hit)` for each
+   * that strikes: hit { kind: 'face' | 'boss' | 'wood' | 'stone' | 'hedge' | 'ground', target?, r? (m from the face's
+   * middle), point, distance (m from where it was loosed) }.
+   */
+  update(dt, world, onHit) {
+    for (const arrow of [...this.list]) {
+      if (!arrow.flying) continue;
+      arrow.age += dt;
+      a.copy(arrow.pos);
+      arrow.vel.y -= GRAVITY * dt;
+      arrow.pos.addScaledVector(arrow.vel, dt);
+      b.copy(arrow.pos);
+      const hit = this.firstHit(a, b, world);
+      if (hit) {
+        arrow.pos.lerpVectors(a, b, hit.t);
+        arrow.flying = false;
+        if (hit.kind === 'ground') {
+          // stuck in the ground, its tail up: at least GROUND_TILT down (a shallow one would lie flat, lost in the grass)
+          const flat = Math.hypot(arrow.vel.x, arrow.vel.z);
+          const down = Math.max(GROUND_TILT, Math.atan2(-arrow.vel.y, flat));
+          const k = flat > 1e-6 ? Math.cos(down) / flat : 0;
+          arrow.vel.set(arrow.vel.x * k, -Math.sin(down), arrow.vel.z * k);
+        }
+        this.orient(arrow);
+        arrow.mesh.position.addScaledVector(dir.copy(arrow.vel).normalize(), SINK);
+        if (hit.target) hit.target.group.attach(arrow.mesh); // (rides along with a moving target)
+        onHit(arrow, { ...hit, point: arrow.pos.clone(), distance: arrow.launch.distanceTo(arrow.pos) });
+      } else this.orient(arrow); // (every arrow comes down: the ground goes on for ever)
+    }
+  }
+
+  /** The first thing along a → b: { t (0..1 along it), kind, target?, r? }, or null. */
+  firstHit(p0, p1, world) {
+    let best = null;
+    const take = (hit) => {
+      if (hit && (!best || hit.t < best.t)) best = hit;
+    };
+    // the targets: the face's plane, crossed from in front
+    for (const target of world.targets) {
+      const l0 = target.group.worldToLocal(p0.clone());
+      const l1 = target.group.worldToLocal(p1.clone());
+      const z = target.faceZ;
+      if (l0.z >= z && l1.z < z) {
+        const t = (l0.z - z) / (l0.z - l1.z);
+        const x = l0.x + (l1.x - l0.x) * t;
+        const y = l0.y + (l1.y - l0.y) * t - FACE_HEIGHT;
+        const r = Math.hypot(x, y);
+        if (r <= BOSS_RADIUS) take({ t, kind: 'face', target, r });
+      }
+    }
+    // the trees: a trunk, then a cone of branches, as upright cylinders
+    const dx = p1.x - p0.x;
+    const dz = p1.z - p0.z;
+    for (const tree of world.trees) {
+      // (only the ones near the stretch)
+      const minX = Math.min(p0.x, p1.x) - 3;
+      const maxX = Math.max(p0.x, p1.x) + 3;
+      if (tree.x < minX || tree.x > maxX) continue;
+      const minZ = Math.min(p0.z, p1.z) - 3;
+      const maxZ = Math.max(p0.z, p1.z) + 3;
+      if (tree.z < minZ || tree.z > maxZ) continue;
+      const len2 = dx * dx + dz * dz || 1e-9;
+      const t = Math.min(1, Math.max(0, ((tree.x - p0.x) * dx + (tree.z - p0.z) * dz) / len2));
+      const y = p0.y + (p1.y - p0.y) * t;
+      if (y < 0 || y > tree.h) continue;
+      const radius = y < tree.h * 0.22 ? 0.3 : tree.h * 0.22 * (1 - (y - tree.h * 0.22) / (tree.h * 0.78)) * 0.8;
+      const d = Math.hypot(p0.x + dx * t - tree.x, p0.z + dz * t - tree.z);
+      if (d < radius) take({ t, kind: 'wood' });
+    }
+    // the walls: boxes, entered along the stretch (the slab test)
+    for (const w of world.walls ?? []) {
+      let t0 = 0;
+      let t1 = 1;
+      for (const [o, d, lo, hi] of [
+        [p0.x, p1.x - p0.x, w.x - w.w / 2, w.x + w.w / 2],
+        [p0.y, p1.y - p0.y, w.y, w.y + w.h],
+        [p0.z, p1.z - p0.z, w.z - w.d / 2, w.z + w.d / 2],
+      ]) {
+        if (Math.abs(d) < 1e-9) {
+          if (o < lo || o > hi) t0 = 2;
+          continue;
+        }
+        const ta = (lo - o) / d;
+        const tb = (hi - o) / d;
+        t0 = Math.max(t0, Math.min(ta, tb));
+        t1 = Math.min(t1, Math.max(ta, tb));
+      }
+      if (t0 <= t1 && t0 <= 1) take({ t: t0, kind: w.kind });
+    }
+    // the earth banks (half ellipsoids)
+    for (const bank of world.banks ?? []) {
+      const inBank = (p) => ((p.x - bank.x) / bank.rx) ** 2 + (p.y / bank.ry) ** 2 + ((p.z - bank.z) / bank.rz) ** 2 < 1;
+      if (inBank(p0) || !inBank(p1)) continue;
+      let lo = 0;
+      let hi = 1;
+      const m = new THREE.Vector3();
+      for (let i = 0; i < 12; i++) {
+        const mid = (lo + hi) / 2;
+        if (inBank(m.lerpVectors(p0, p1, mid))) hi = mid;
+        else lo = mid;
+      }
+      take({ t: hi, kind: 'ground' });
+    }
+    // the ground
+    if (p0.y > 0 && p1.y <= 0) take({ t: p0.y / (p0.y - p1.y), kind: 'ground' });
+    if (best?.kind === 'face' && best.r > 0.61) best.kind = 'boss';
+    return best;
+  }
+}

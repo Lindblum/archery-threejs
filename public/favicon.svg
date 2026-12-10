@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<style>g{stroke:#000}@media (prefers-color-scheme:dark){g{stroke:#fff}}</style>
+<g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+<circle cx="28" cy="36" r="22"/>
+<circle cx="28" cy="36" r="13"/>
+<circle cx="28" cy="36" r="4"/>
+<path d="M28 36L58 6M58 6l-1 9M58 6l-9 1M52 12l-1 7M52 12l-7 1"/>
+</g>
+</svg>

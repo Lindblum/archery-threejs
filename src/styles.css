@@ -1,0 +1,504 @@
+:root {
+  color-scheme: dark;
+  --panel: rgba(10, 14, 28, 0.72);
+  --border: rgba(255, 255, 255, 0.14);
+  --text: #e8ecf6;
+  --muted: #9aa3b8;
+  --text-scale: 1; /* Options → Accessibility → Text Size (set by App) */
+  /* the shared panel tokens (see ../threejs-ui/README.md): one gap between every field, at every level */
+  --ui-gap: 6px; /* between fields, and between panels in the column */
+  --ui-pad-y: 4px; /* inside a field, top / bottom... */
+  --ui-pad-x: 8px; /* ...left / right */
+  --ui-panel-pad: 10px;
+  --ui-indent: 16px; /* an open group's settings or a dropdown's choices */
+  --ui-field-h: calc(30px * var(--text-scale)); /* every field's height (more only if a slider's track wraps beneath) */
+  --ui-icon: calc(20px * var(--text-scale)); /* every field icon, the corner toggles' too */
+  --ui-radius: 8px;
+  --ui-panel-radius: 12px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  color: var(--text);
+}
+
+canvas { display: block; touch-action: none; }
+
+/* Options, and the View panel beneath it, in the top-left corner */
+.hud-stack {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ui-gap);
+  max-height: calc(100dvh - 2 * max(12px, env(safe-area-inset-top)));
+}
+
+.hud {
+  position: relative;
+  /* as wide as the widest possible button (see .menu-sizer), or as dragged */
+  width: var(--hud-width, max-content);
+  max-width: calc(100vw - 24px);
+  padding: var(--ui-panel-pad);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--ui-panel-radius);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-size: calc(14px * var(--text-scale));
+  user-select: none;
+}
+
+.hud header { display: flex; align-items: center; gap: var(--ui-pad-x); margin-bottom: var(--ui-gap); }
+.hud h1 { flex: 1; margin: 0; font-size: calc(16px * var(--text-scale)); font-weight: 650; letter-spacing: 0.02em; }
+.stopped {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-content: center;
+  gap: 12px;
+  padding: 24px;
+  background: #242424;
+  color: #e8ecf2;
+  text-align: center;
+}
+.stopped h1 { margin: 0; font-size: 22px; }
+.stopped p { margin: 0; max-width: 40em; opacity: 0.8; }
+.stopped .menu-btn { justify-self: center; width: auto; padding: 8px 24px; }
+.hud .corner { flex: none; padding: 2px 8px; font-size: calc(12px * var(--text-scale)); font-variant-numeric: tabular-nums; opacity: 0.85; }
+.hud .collapse { display: grid; place-items: center; width: var(--ui-field-h); height: var(--ui-field-h); padding: 0; }
+.hud.collapsed header { margin-bottom: 0; }
+
+/* 3D: SBS: a copy of the panel per eye in its half of the screen, squeezed in Half, as it is in Full */
+.sbs-eyes { position: fixed; inset: 0; pointer-events: none; }
+.sbs-eye { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform: scaleX(0.5); transform-origin: 0 0; }
+.sbs-eye + .sbs-eye { left: 50%; }
+.sbs-eye > * { pointer-events: auto; }
+/* (Full: a transform all the same, so the copies' fixed panels sit in their halves) */
+.sbs-eyes.full .sbs-eye { width: 50%; transform: scale(1); overflow: hidden; }
+
+.stats { margin: 0 0 var(--ui-gap); color: var(--muted); font-size: calc(12.5px * var(--text-scale)); font-variant-numeric: tabular-nums; }
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+button:hover { background: rgba(255, 255, 255, 0.16); }
+
+/* options: equal-width grey buttons, one per setting, "icon  Name: Value" */
+.menu-items { display: flex; flex-direction: column; gap: var(--ui-gap); }
+.menu-sizer {
+  height: 0;
+  margin-top: calc(-1 * var(--ui-gap)); /* cancel the list's gap above it */
+  overflow: hidden;
+  visibility: hidden;
+}
+.menu-sizer .menu-btn { border: 1px solid transparent; }
+.menu-btn {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--ui-pad-x) + 2px);
+  width: 100%;
+  min-height: var(--ui-field-h);
+  padding: var(--ui-pad-y) var(--ui-pad-x);
+  border-radius: var(--ui-radius);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.14);
+  text-align: left;
+  font-size: calc(14px * var(--text-scale));
+}
+.menu-btn:hover:not(:disabled),
+.menu-btn:focus-visible:not(:disabled),
+.menu-btn:has(input:focus-visible) { background: rgba(255, 255, 255, 0.2); border-color: rgba(255, 255, 255, 0.4); }
+.menu-btn:disabled { opacity: 0.45; cursor: default; }
+.menu-btn .label { display: flex; flex: 1; gap: 18px; justify-content: space-between; min-width: 0; white-space: nowrap; line-height: 1.25; }
+.menu-btn .name { flex: none; }
+.menu-btn .value { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+/* a slider: its name and value, then the track, as wide in every slider (as in xr-music-threejs) */
+.menu-btn.menu-slider { cursor: default; }
+.menu-btn.menu-slider.disabled { opacity: 0.45; }
+.menu-slider input[type='range']:disabled { cursor: default; }
+.menu-slider input[type='range'] { flex: none; width: calc(120px * var(--text-scale)); margin: 0; accent-color: #5aa0ff; cursor: pointer; }
+.menu-sizer .menu-slider input[type='range'] { visibility: hidden; }
+
+/* a colour setting: its label, then a swatch opening the colour picker */
+.menu-btn.menu-color { cursor: default; }
+.menu-btn.menu-color.disabled { opacity: 0.45; }
+.menu-color input[type='color'] {
+  flex: none;
+  width: calc(34px * var(--text-scale));
+  height: calc(20px * var(--text-scale));
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+.menu-color input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
+.menu-color input[type='color']::-webkit-color-swatch { border: none; border-radius: 3px; }
+.menu-color input[type='color']:disabled { cursor: default; }
+
+/* settings side by side (Location's My Location and IP Location), halves of the row */
+.menu-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-gap); }
+.menu-row .menu-btn .name { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+
+/* a group's settings beneath its button, indented like a dropdown's choices */
+.menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap);
+  margin-left: var(--ui-indent);
+}
+.menu-sizer.menu-group { margin-top: calc(-1 * var(--ui-gap)); }
+.menu-sizer .menu-options { contain: none; }
+.menu-sizer .menu-option { border: 1px solid transparent; }
+
+/* A well (Location's: where you are; the one at Options' foot: the stats), read-only (darkened and framed, as grid-game-threejs's Debug → Performance); names dimmed, values beside them, wrapping */
+.menu-well {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: calc(var(--ui-pad-x) * 2);
+  row-gap: 2px;
+  contain: inline-size; /* (a long address wraps; it doesn't widen the panel) */
+  padding: var(--ui-pad-y) var(--ui-pad-x);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--ui-radius);
+  background: rgba(0, 0, 0, 0.22);
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.4;
+}
+.menu-well .well-name { color: var(--muted); font-weight: 600; }
+.menu-well .well-value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* Location → Search: a text field in a field's row */
+.menu-search { cursor: text; }
+.menu-search input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+.menu-search input::placeholder { color: rgba(255, 255, 255, 0.6); }
+.menu-search .value { flex: none; color: var(--muted); }
+.menu-btn.menu-search:has(input:focus) { border-color: rgba(255, 255, 255, 0.4); }
+/* the places found: one to a row (long names) */
+.menu-options.wide { grid-template-columns: minmax(0, 1fr); }
+/* the hidden field the headset's keyboard types into, in XR: focusable, but out of sight */
+.xr-keyboard-field { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
+
+/* a dropdown's choices, two to a row beneath its button; long ones are cut
+   short rather than widening the panel */
+.menu-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  contain: inline-size; /* adds nothing to the panel's max-content width */
+  gap: var(--ui-gap);
+  margin-left: var(--ui-indent);
+}
+.menu-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: calc(26px * var(--text-scale));
+  padding: 2px var(--ui-pad-x);
+  border-radius: var(--ui-radius);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.1);
+  text-align: left;
+  font-size: calc(13.5px * var(--text-scale));
+}
+.menu-option:hover:not(:disabled),
+.menu-option:focus-visible:not(:disabled) { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.4); }
+.menu-option.selected { background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.45); }
+.menu-option:disabled { opacity: 0.45; cursor: default; }
+.menu-option .option-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon { display: inline-flex; flex: none; align-items: center; line-height: 0; }
+.icon svg { display: block; }
+.menu-btn > .icon svg, .hud .collapse .icon svg { width: var(--ui-icon); height: var(--ui-icon); } /* fields' and corner toggles' icons */
+
+.note { margin: 8px 0 0; color: var(--muted); font-size: calc(12px * var(--text-scale)); line-height: 1.45; }
+
+.note.error { color: #ff9b8a; }
+
+
+/* the panel never runs off the screen: its header stays, the buttons scroll */
+.hud {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto; /* shrinks to leave the View panel room */
+  min-height: 0;
+  max-height: var(--hud-height, none);
+}
+
+/* the bottom-right corner, dragged to resize: three diagonal ridges across it,
+   as in grid-game-threejs (and on the XR panels) */
+.hud-resize {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0.45;
+  background: var(--muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M10 15L15 10M5.5 15L15 5.5M1 15L15 1'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M10 15L15 10M5.5 15L15 5.5M1 15L15 1'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+}
+.hud-resize:hover { opacity: 1; }
+.hud header { flex: none; }
+.hud-body {
+  min-height: 0;
+  margin-right: calc(-1 * var(--ui-panel-pad)); /* the scrollbar sits in the panel's padding, not over the buttons */
+  padding-right: var(--ui-panel-pad);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
+}
+
+/* Cardboard stereo view */
+.cardboard { position: fixed; inset: 0; cursor: pointer; }
+.cardboard-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  background: rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+}
+.cardboard-exit {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  background: rgba(10, 14, 28, 0.6);
+  font-size: 18px;
+}
+
+/* the Tools panel, in the top-right corner (as grid-game-threejs's Control menu) */
+.hud-stack-right {
+  left: auto;
+  right: max(12px, env(safe-area-inset-right));
+  align-items: flex-end;
+}
+
+/* lit by the keys (see useMenuKeys in App.jsx): as if pointed at, no browser ring */
+.hud button:focus-visible, .hud input[type='range']:focus-visible { outline: none; }
+.hud button.collapse:focus-visible { background: rgba(255, 255, 255, 0.2); }
+
+/* Options → Controls: the drawing of what the input last touched does (controlsGuide.js) */
+.controls-guide svg { display: block; width: 100%; max-width: 420px; height: auto; } /* (wider, its text would outgrow the menu's) */
+
+/* who the imagery and terrain come from: bottom right, over the globe */
+.credits {
+  position: fixed;
+  right: max(8px, env(safe-area-inset-right));
+  bottom: max(6px, env(safe-area-inset-bottom));
+  max-width: calc(100vw - 16px);
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.45);
+  color: rgba(232, 236, 242, 0.75);
+  font-size: 11px;
+  text-align: right;
+  pointer-events: none;
+}
+
+/* ---------------- archery-threejs ---------------- */
+
+.game-root { position: fixed; inset: 0; overflow: hidden; }
+.game-view { position: absolute; inset: 0; }
+.game-view canvas { width: 100%; height: 100%; }
+.game-overlay { position: absolute; inset: 0; pointer-events: none; }
+
+/* the round: its clock, score, targets and arrows, top middle */
+.round-hud {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: var(--ui-gap);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.chip {
+  padding: var(--ui-pad-y) 12px;
+  min-height: var(--ui-field-h);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-size: calc(14px * var(--text-scale));
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.chip b { color: var(--text); }
+.chip.time { color: var(--text); font-weight: 700; font-size: calc(16px * var(--text-scale)); }
+.chip.time.low { color: #ff7a66; }
+.countdown {
+  position: fixed;
+  top: 38%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: calc(120px * var(--text-scale));
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+.hint {
+  position: fixed;
+  bottom: 18%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: var(--ui-pad-y) 12px;
+  background: var(--panel);
+  border-radius: var(--ui-radius);
+  font-size: calc(13px * var(--text-scale));
+  color: var(--text);
+  pointer-events: none;
+}
+
+/* the cards between rounds: start, result, leaderboard (the panels' look) */
+.card-layer { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; padding: 12px; }
+.card {
+  pointer-events: auto;
+  width: min(580px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--ui-panel-radius);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-size: calc(14px * var(--text-scale));
+  line-height: 1.5;
+}
+.card h1 { margin: 0; font-size: calc(22px * var(--text-scale)); font-weight: 700; }
+.card p { margin: 0; }
+.card .muted { color: var(--muted); }
+.card-buttons { display: flex; flex-wrap: wrap; gap: var(--ui-gap); margin-top: 4px; }
+.card-buttons .menu-btn { width: auto; flex: 1 1 auto; justify-content: center; gap: 6px; }
+.menu-btn.primary { background: rgba(90, 160, 255, 0.24); border-color: rgba(90, 160, 255, 0.7); }
+.menu-btn.primary:hover:not(:disabled) { background: rgba(90, 160, 255, 0.38); }
+kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  font: 600 calc(11.5px * var(--text-scale)) / 1.5 system-ui, sans-serif;
+  text-align: center;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+.big-score { font-size: calc(56px * var(--text-scale)); font-weight: 800; text-align: center; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.name-input {
+  flex: 1 1 160px;
+  min-height: var(--ui-field-h);
+  padding: var(--ui-pad-y) var(--ui-pad-x);
+  border-radius: var(--ui-radius);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+.board { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: calc(13px * var(--text-scale)); }
+.board th { text-align: left; color: var(--muted); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+.board td { padding: 4px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.board tr.mine td { background: rgba(255, 200, 90, 0.16); }
+.toast {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: var(--ui-radius);
+  background: rgba(60, 10, 10, 0.8);
+  color: #ffb3a6;
+  font-size: 13px;
+}
+
+/* Controls → Calibrate Eye Aim: the whole window */
+.eye-wizard { position: fixed; inset: 0; z-index: 50; background: #0b0e16; cursor: none; }
+.eye-wizard .card { cursor: auto; }
+.eye-wizard-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* the calibration's card: the panels' text sizes (threejs-ui), the camera's picture, the 3D map beneath */
+.eye-wizard-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(calc(680px * var(--text-scale)), calc(100vw - 24px));
+  gap: var(--ui-gap);
+  font-size: calc(14px * var(--text-scale));
+}
+.eye-wizard-card h1 { font-size: calc(16px * var(--text-scale)); font-weight: 600; }
+.eye-preview,
+.eye-map { display: block; width: auto; max-width: 100%; margin: 0 auto; border-radius: var(--ui-radius); background: #000; }
+.eye-preview { height: min(36dvh, 360px); aspect-ratio: 16 / 9; }
+.eye-map { width: 100%; height: min(30dvh, 300px); background: #05070d; border: 1px solid var(--ui-well-border); cursor: grab; touch-action: none; }
+.eye-map:active { cursor: grabbing; }
+.eye-face { text-align: center; color: var(--muted); font-size: calc(12.5px * var(--text-scale)); }
+.eye-wizard-message { position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%); margin: 0; color: #ff9b8a; font-size: calc(14px * var(--text-scale)); }
+.eye-wizard .note { margin: 0; }
+
+/* the leaderboard's course, between its arrows */
+.board-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap);
+  margin-bottom: var(--ui-gap);
+}
+.board-course {
+  min-width: calc(150px * var(--text-scale));
+  text-align: center;
+  font-weight: 600;
+}
+.chip.muted-chip {
+  color: var(--muted);
+  font-weight: 400;
+}

@@ -1,0 +1,114 @@
+// The bow in your hands (drawn over the world, in the camera's frame): a recurve, its limbs
+// bending and its string coming back as it's pulled, an arrow on it when one's nocked. Lowered
+// (at rest), it's held low and to the left, pointing down; raised, upright and ahead, a little
+// canted, the arrow along the line of sight.
+
+import * as THREE from 'three';
+
+export const ARROW_LENGTH = 0.72;
+const DRAW_LENGTH = 0.36; // m the string comes back at full draw (as seen: the anchor's below and beside the eye)
+
+const riserMat = new THREE.MeshStandardMaterial({ color: '#3b2a1c', roughness: 0.55, metalness: 0.1 });
+const limbMat = new THREE.MeshStandardMaterial({ color: '#1f1f24', roughness: 0.35, metalness: 0.2 });
+const gripMat = new THREE.MeshStandardMaterial({ color: '#8a5a32', roughness: 0.9 });
+
+/** An arrow, its tip at the origin, its shaft along +z (the way it points: -z). */
+export function makeArrowMesh() {
+  const arrow = new THREE.Group();
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, ARROW_LENGTH - 0.04, 6), new THREE.MeshStandardMaterial({ color: '#d9d2c3', roughness: 0.6 }));
+  shaft.rotation.x = Math.PI / 2;
+  shaft.position.z = 0.04 + (ARROW_LENGTH - 0.04) / 2;
+  arrow.add(shaft);
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.0065, 0.045, 8), new THREE.MeshStandardMaterial({ color: '#9aa1a8', metalness: 0.8, roughness: 0.3 }));
+  head.rotation.x = -Math.PI / 2;
+  head.position.z = 0.0225;
+  arrow.add(head);
+  const vaneGeo = new THREE.PlaneGeometry(0.075, 0.018);
+  vaneGeo.translate(0, 0.009 + 0.004, 0);
+  const colours = ['#ff7a66', '#f4f3ee', '#f4f3ee'];
+  for (let i = 0; i < 3; i++) {
+    const vane = new THREE.Mesh(vaneGeo, new THREE.MeshStandardMaterial({ color: colours[i], side: THREE.DoubleSide, roughness: 0.8 }));
+    vane.rotation.set(0, Math.PI / 2, (i * Math.PI * 2) / 3);
+    vane.position.z = ARROW_LENGTH - 0.07;
+    arrow.add(vane);
+  }
+  const nock = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.016, 6), new THREE.MeshStandardMaterial({ color: '#ff7a66' }));
+  nock.rotation.x = Math.PI / 2;
+  nock.position.z = ARROW_LENGTH - 0.008;
+  arrow.add(nock);
+  arrow.traverse((o) => (o.castShadow = true));
+  return arrow;
+}
+
+/** A limb from the riser's end to its tip, bent by `pull` (0..1); `sign` +1 the upper, -1 the lower. */
+function limbCurve(sign, pull) {
+  const tipY = sign * (0.64 - 0.035 * pull);
+  const tipZ = 0.035 + 0.1 * pull;
+  return new THREE.CubicBezierCurve3(
+    new THREE.Vector3(0, sign * 0.13, 0),
+    new THREE.Vector3(0, sign * 0.34, -0.07 + 0.03 * pull),
+    new THREE.Vector3(0, sign * 0.56, -0.03 + 0.06 * pull),
+    new THREE.Vector3(0, tipY, tipZ),
+  );
+}
+
+export class Bow {
+  constructor() {
+    this.group = new THREE.Group(); // (placed in the camera's frame each frame)
+    this.bow = new THREE.Group();
+    this.group.add(this.bow);
+    const riser = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.28, 0.045), riserMat);
+    this.bow.add(riser);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.02, 0.11, 10), gripMat);
+    grip.position.set(0, -0.035, 0.012);
+    this.bow.add(grip);
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.008, 0.03), riserMat);
+    shelf.position.set(0.018, 0.022, 0);
+    this.bow.add(shelf);
+    this.limbs = [1, -1].map((sign) => {
+      const mesh = new THREE.Mesh(new THREE.TubeGeometry(limbCurve(sign, 0), 16, 0.012, 6), limbMat);
+      this.bow.add(mesh);
+      return { sign, mesh };
+    });
+    this.string = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: '#f1eee4' }));
+    this.bow.add(this.string);
+    this.arrow = makeArrowMesh();
+    this.arrow.traverse((o) => (o.castShadow = false));
+    this.bow.add(this.arrow);
+    this.lastPull = -1;
+    this.lowered = { pos: new THREE.Vector3(-0.36, -0.62, -0.62), rot: new THREE.Euler(-0.35, 0.15, 1.0) };
+    this.raised = { pos: new THREE.Vector3(-0.115, -0.085, -0.8), rot: new THREE.Euler(0, 0, 0.1) };
+    this.update(0, 0, true);
+  }
+
+  /**
+   * `raise`: 0 (lowered) to 1 (up); `pull`: 0 to 1; `nocked`: an arrow on the string. Also returns
+   * nothing: it just poses the meshes.
+   */
+  update(raise, pull, nocked, kick = 0) {
+    const e = raise * raise * (3 - 2 * raise);
+    this.bow.position.lerpVectors(this.lowered.pos, this.raised.pos, e);
+    this.bow.position.z += kick * 0.05;
+    const a = this.lowered.rot;
+    const b = this.raised.rot;
+    this.bow.rotation.set(a.x + (b.x - a.x) * e - kick * 0.15, a.y + (b.y - a.y) * e, a.z + (b.z - a.z) * e);
+    if (Math.abs(pull - this.lastPull) > 1e-3) {
+      this.lastPull = pull;
+      for (const limb of this.limbs) {
+        limb.mesh.geometry.dispose();
+        limb.mesh.geometry = new THREE.TubeGeometry(limbCurve(limb.sign, pull), 16, 0.012, 6);
+      }
+      const top = limbCurve(1, pull).v3;
+      const bottom = limbCurve(-1, pull).v3;
+      const nockZ = top.z + pull * DRAW_LENGTH;
+      const pos = this.string.geometry.attributes.position;
+      pos.setXYZ(0, top.x, top.y, top.z);
+      pos.setXYZ(1, 0.012, 0.022, nockZ);
+      pos.setXYZ(2, bottom.x, bottom.y, bottom.z);
+      pos.needsUpdate = true;
+      this.string.geometry.computeBoundingSphere();
+      this.arrow.position.set(0.012, 0.022, nockZ - ARROW_LENGTH);
+    }
+    this.arrow.visible = nocked;
+  }
+}

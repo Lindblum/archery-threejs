@@ -1,0 +1,460 @@
+// Options menu model (threejs-ui: one template; here only the windowed renderer, Hud.jsx, as
+// the game has no XR yet): the groups Game, Controls, Display and Accessibility, each opening a
+// list of setting buttons beneath it, each "Name: Value". A dropdown opens a list of choices
+// beneath it (a chevron on its right); a slider sets a value along its track; the rest toggle or
+// act when pressed.
+//
+// Controls differs from the other projects' (a group with no settings): it has the gamepad,
+// gyro and eye-aim settings first, then the shared drawing of the input last touched.
+
+import { INPUT_NAMES, controlsGuide } from './controlsGuide.js';
+import { CONTROLS } from './controls.js';
+import { COURSES, PRACTICE, courseById } from './game/course.js';
+
+export const MENU_TITLE = 'Archery';
+
+/** Options' gear (opens and closes it). */
+export const MENU_TOGGLE = 'menu:toggle';
+
+export function optionsPanel(menu) {
+  return {
+    id: 'options',
+    toggle: { id: MENU_TOGGLE, icon: 'gear', label: menu.open ? 'Hide options' : 'Show options' },
+    title: MENU_TITLE,
+    ...menu,
+  };
+}
+
+/** Display → Background, in list order (passthrough last). */
+export const BACKGROUNDS = ['solid', 'skybox', 'passthrough'];
+const BACKGROUND_LABELS = { solid: 'Solid', skybox: 'Skybox', passthrough: 'Passthrough (XR Only)' };
+export const SOLID_BACKGROUND = '#242424';
+/** Display → Skybox (with Background: Skybox): the stars (the projects' shared skybox, a night on the range) or a day sky. */
+export const SKYBOXES = ['stars', 'day'];
+const SKYBOX_LABELS = { stars: 'Stars', day: 'Day Sky' };
+/** A colour picker's id: "color:<id>=<#rrggbb>". */
+export const COLOR_PREFIX = 'color:';
+export const colorId = (id, value) => `${COLOR_PREFIX}${id}=${value}`;
+export function parseColor(id) {
+  if (!id.startsWith(COLOR_PREFIX)) return null;
+  const [name, value] = id.slice(COLOR_PREFIX.length).split('=');
+  return /^#[0-9a-f]{6}$/i.test(value) ? { id: name, value: value.toLowerCase() } : null;
+}
+
+/** Display → View Mode. The XR views are listed (as everywhere) but this game has no XR yet. */
+export const VIEWS = ['normal', 'sbs', 'sbsFull', 'hmd', 'phoneAR', 'phoneViewer'];
+export const XR_VIEWS = ['hmd', 'phoneAR', 'phoneViewer'];
+export const SCREEN_STEREO_VIEWS = ['sbs', 'sbsFull'];
+const VIEW_LABELS = {
+  normal: 'Normal',
+  sbs: '3D: SBS (Half)',
+  sbsFull: '3D: SBS (Full)',
+  hmd: 'XR: HMD Stereo',
+  phoneAR: 'XR: Phone AR',
+  phoneViewer: 'XR: Phone Viewer',
+};
+const VIEW_ICONS = { normal: 'monitor', sbs: 'monitorSbs', sbsFull: 'monitorSbsFull', hmd: 'vr', phoneAR: 'phone', phoneViewer: 'phoneViewer' };
+const NO_XR = 'This game has no XR yet';
+
+/** The views this device can show: the windowed ones (3D: SBS not in a headset's browser). */
+export function availableViews(env) {
+  return VIEWS.filter((view) => (SCREEN_STEREO_VIEWS.includes(view) ? !env.headset : view === 'normal'));
+}
+
+/** Controls → Gyro Aim and Eye Aim, in list order. */
+export const GYRO_MODES = ['off', 'drawn', 'always'];
+const GYRO_LABELS = { off: 'Off', drawn: 'While Drawn', always: 'Always' };
+/** Eye Aim: off, or on (the view turns toward where you look; the arrow still flies where the bow points). */
+export const EYE_MODES = ['off', 'steer'];
+const EYE_LABELS = { off: 'Off', steer: 'On' };
+
+/** A label's setting name and its value, split at the first ": ". */
+export function splitLabel(label) {
+  const at = label.indexOf(': ');
+  return at < 0 ? { name: label, value: '' } : { name: label.slice(0, at), value: label.slice(at + 2) };
+}
+
+export const PICK_PREFIX = 'pick:';
+
+/** Controls → Aim Sensitivity (mouse and right stick) and Gyro Sensitivity: a multiplier. */
+export const AIM_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.05, default: 1 });
+export const GYRO_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.25, default: 1 });
+/** Controls → Eye Smoothing: how much the gaze is steadied (more: steadier, slower to follow). */
+export const EYE_SMOOTHING = Object.freeze({ min: 0, max: 0.9, step: 0.1, default: 0.5 });
+
+/** Accessibility → Volume, Vibration, Text Size (threejs-ui). */
+export const VOLUME = Object.freeze({ min: 0, max: 1, step: 0.1, default: 1 });
+export const VIBRATION = Object.freeze({ min: 0, max: 2, step: 0.1, default: 1 });
+export const TEXT_SIZE = Object.freeze({ min: 0.75, max: 2, step: 0.25, default: 1 });
+/** Display → 3D Depth, 3D Convergence, XR Resolution (threejs-ui). */
+export const STEREO_DEPTH = Object.freeze({ min: 0, max: 2, step: 0.1, default: 1 });
+export const STEREO_CONVERGENCE = Object.freeze({ min: 0.5, max: 20, step: 0.5, default: 10 });
+export const XR_RESOLUTION = Object.freeze({ min: 0.5, max: 1, step: 0.05, default: 1 });
+
+/** `value` within `spec` ({ min, max, step, default }), snapped to its steps. */
+export function snapToSlider(spec, value) {
+  const n = value == null || value === '' ? NaN : Number(value); // (nothing saved: the default, not 0)
+  const v = Math.min(spec.max, Math.max(spec.min, Number.isFinite(n) ? n : spec.default));
+  return +(Math.round(v / spec.step) * spec.step).toFixed(4);
+}
+
+const SLIDE_PREFIX = 'slide:';
+const SLIDE_END_PREFIX = 'slideEnd:';
+export const slideId = (id, value) => `${SLIDE_PREFIX}${id}=${value}`;
+export function parseSlide(slide) {
+  if (!slide?.startsWith(SLIDE_PREFIX)) return null;
+  const [id, value] = slide.slice(SLIDE_PREFIX.length).split('=');
+  return { id, value: Number(value) };
+}
+export const slideEndId = (id) => `${SLIDE_END_PREFIX}${id}`;
+export const parseSlideEnd = (id) => (id?.startsWith(SLIDE_END_PREFIX) ? id.slice(SLIDE_END_PREFIX.length) : null);
+
+const percent = (v) => `${Math.round(v * 100)}%`;
+const metres = (v) => `${v.toFixed(1)} m`;
+const onOff = (v) => (v ? 'On' : 'Off');
+
+function dropdown(state, id, choices, current) {
+  return {
+    open: state.dropdowns.includes(id),
+    options: choices.map((choice, i) => ({ ...choice, id: `${PICK_PREFIX}${id}:${i}`, selected: choice.value === current })),
+  };
+}
+
+/** Whether the mouse is over a windowed panel: the keys that move you work the panel instead. */
+export const menuPointer = { over: false };
+/** The windowed panel, for the gamepad (input.js): `open`, `act(action, opts)`, `select(id)`. Set by Hud.jsx / App.jsx. */
+export const menuNav = { open: false, act: null, select: null };
+
+/** Every setting in `items`, the ones inside groups (and side by side in a row) included. */
+export function settingItems(items) {
+  return items.flatMap((item) => (item.group ? settingItems(item.group.items) : item.row ?? [item]));
+}
+
+/** The dropdown choice a "pick:<id>:<index>" id names, from `items`: { id, value } or null. */
+export function pickedChoice(items, pickId) {
+  const [id, index] = pickId.slice(PICK_PREFIX.length).split(':');
+  const option = settingItems(items).find((item) => item.id === id)?.dropdown?.options[Number(index)];
+  return option && !option.disabled ? { id, value: option.value } : null;
+}
+
+/** A gamepad's name as the browser gives it, shortened ("Xbox 360 Controller (XInput STANDARD GAMEPAD)" → "Xbox 360 Controller"). */
+export const padName = (id) => (id ?? '').replace(/\s*\((?:STANDARD GAMEPAD|XInput[^)]*|Vendor:[^)]*)[^)]*\)/gi, '').replace(/\s+/g, ' ').trim() || 'Gamepad';
+/** Eye Camera's choice that asks to use the cameras, so they can be listed (the browser hides them until then). */
+export const ALLOW_CAMERAS = 'allow-cameras';
+const cameraName = (camera, i) => (camera.label || `Camera ${i + 1}`).replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i, '');
+
+/**
+ * Items: the groups Game, Controls, Display and Accessibility. `env`: { views, input, gamepads:
+ * [{ id }], gyro: { supported (WebHID), name (connected device, or null), status }, cameras:
+ * [{ deviceId, label }], eye: { calibrated, error (px), status } }.
+ */
+export function menuItems(state, env) {
+  const settings = settingsById(state, env);
+  const group = (id, label, icon, ids, extra = {}) => ({
+    id,
+    label,
+    icon,
+    group: { open: state.groups.includes(id), items: ids.map((setting) => settings[setting]).filter(Boolean), ...extra },
+  });
+  const input = env.input ?? 'mk';
+  const controlsOpen = state.groups.includes('controls');
+  return [
+    group('game', 'Game', 'target', ['course', 'leaderboard', 'gatherArrows', 'sightPins', 'clearBoard']),
+    {
+      ...group('controls', `Controls: ${INPUT_NAMES[input]}`, 'controls', [
+        'gamepad',
+        'aimSensitivity',
+        'invertY',
+        'gyroMode',
+        'findGyro',
+        'gyroSensitivity',
+        'camera',
+        'calibrate',
+        'eyeMode',
+        'eyeSmoothing',
+      ]),
+    },
+    group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'vsync', 'xrResolution']),
+    group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
+  ].map((item) => (item.id === 'controls' ? { ...item, group: { ...item.group, guide: controlsOpen ? controlsGuide(input, CONTROLS) : null } } : item));
+}
+
+function settingsById(state, env) {
+  const screenStereo = SCREEN_STEREO_VIEWS.includes(state.view);
+  const pads = env.gamepads ?? [];
+  const gyro = env.gyro ?? {};
+  const eye = env.eye ?? {};
+  const hidden = (env.cameras ?? []).some((c) => !c.deviceId);
+  const cameras = (env.cameras ?? []).filter((c) => c.deviceId);
+  const currentPad = state.gamepad === 'auto' ? null : pads.find((p) => p.id === state.gamepad);
+  const camera = cameras.findIndex((c) => c.deviceId === state.camera);
+  const items = [
+    // --- Game ---
+    {
+      id: 'course',
+      label: `Course: ${courseById(env.course).name}`,
+      icon: 'play',
+      title: 'Practice: shoot freely, nothing kept. A course: a round against the clock, hitting every target; choosing the one you are on starts it again',
+      dropdown: dropdown(
+        state,
+        'course',
+        COURSES.map((c) => ({ value: c.id, label: c.name, icon: c.id === PRACTICE ? 'target' : 'play', title: c.blurb })),
+        env.course ?? PRACTICE,
+      ),
+    },
+    { id: 'gatherArrows', label: 'Gather Arrows', icon: 'arrow', title: 'Pick up every arrow shot (they stay where they land until then, or a new round)' },
+    { id: 'leaderboard', label: 'Leaderboard', icon: 'trophy', title: 'The best rounds on this device' },
+    {
+      id: 'sightPins',
+      label: `Sight Pins: ${onOff(state.sightPins)}`,
+      icon: 'crosshair',
+      title: 'Marks beneath the aim for 10 to 50 m: at full draw, put the pin for the distance on the target',
+    },
+    {
+      id: 'clearBoard',
+      label: state.clearArmed ? 'Clear Leaderboard: Press Again' : 'Clear Leaderboard',
+      icon: 'delete',
+      title: 'Forget every score kept on this device',
+    },
+    // --- Controls ---
+    {
+      id: 'gamepad',
+      label: `Gamepad: ${state.gamepad === 'auto' ? 'Auto' : currentPad ? padName(currentPad.id) : 'Not Connected'}`,
+      icon: 'gamepad',
+      dropdown: dropdown(
+        state,
+        'gamepad',
+        [
+          { value: 'auto', label: 'Auto', icon: 'gamepad', title: 'The first gamepad connected' },
+          ...pads.map((p, i) => ({ value: p.id, label: `${i + 1}: ${padName(p.id)}`, icon: 'gamepad', title: p.id })),
+          ...(pads.length ? [] : [{ value: 'none', label: 'None Found', disabled: true, title: 'Connect a gamepad and press one of its buttons' }]),
+        ],
+        state.gamepad,
+      ),
+      title: 'Which gamepad plays, if more than one is connected (press a button on a pad for the browser to list it)',
+    },
+    {
+      id: 'aimSensitivity',
+      label: `Aim Sensitivity: ${percent(state.aimSensitivity)}`,
+      icon: 'crosshair',
+      slider: { ...AIM_SENSITIVITY, value: state.aimSensitivity },
+      title: 'How fast the mouse and the right stick turn you',
+    },
+    { id: 'invertY', label: `Invert Look Y: ${onOff(state.invertY)}`, icon: 'crosshair', title: 'Up on the mouse or right stick looks down' },
+    {
+      id: 'gyroMode',
+      label: `Gyro Aim: ${gyro.name ? GYRO_LABELS[state.gyroMode] : 'No Gyro Found'}`,
+      icon: state.gyroMode !== 'off' && gyro.name ? 'gyroOn' : 'gyroOff',
+      disabled: !gyro.name,
+      dropdown: gyro.name ? dropdown(state, 'gyroMode', GYRO_MODES.map((m) => ({ value: m, label: GYRO_LABELS[m], icon: m === 'off' ? 'gyroOff' : 'gyroOn' })), state.gyroMode) : undefined,
+      title: gyro.name
+        ? "Turn the controller to aim: While Drawn, only with the bow drawn (L2 held); Always, all the time"
+        : gyro.supported
+          ? 'No gyro found in a gamepad: press Find Gyro Controller (a PlayStation, PS4-style or Switch Pro controller; not one in Xbox mode)'
+          : "This browser can't read a gamepad's gyro (it needs WebHID: Chrome or Edge on a computer)",
+    },
+    {
+      id: 'findGyro',
+      label: gyro.name ? `Gyro Controller: ${gyro.name}` : gyro.status ? `Find Gyro Controller: ${gyro.status}` : 'Find Gyro Controller',
+      icon: 'gyroOn',
+      disabled: !gyro.supported,
+      title: gyro.supported
+        ? "Browsers don't pass a gamepad's gyro on: pick the controller here (PlayStation 4 or 5, Switch Pro) to read it directly"
+        : "This browser can't read a gamepad's gyro (it needs WebHID: Chrome or Edge on a computer)",
+    },
+    {
+      id: 'gyroSensitivity',
+      label: `Gyro Sensitivity: ${percent(state.gyroSensitivity)}`,
+      icon: 'gyroOn',
+      slider: { ...GYRO_SENSITIVITY, value: state.gyroSensitivity },
+      disabled: !gyro.name,
+      title: gyro.name ? 'How far the view turns for a turn of the controller (100%: as far)' : 'No gyro found in a gamepad',
+    },
+    {
+      id: 'camera',
+      label: `Eye Camera: ${camera >= 0 ? cameraName(cameras[camera], camera) : 'None'}`,
+      icon: 'camera',
+      dropdown: dropdown(
+        state,
+        'camera',
+        [
+          { value: '', label: 'None', icon: 'camera' },
+          ...cameras.map((c, i) => ({ value: c.deviceId, label: cameraName(c, i), icon: 'camera', title: c.label || undefined })),
+          ...(hidden || !cameras.length
+            ? [{ value: ALLOW_CAMERAS, label: hidden ? 'Allow Cameras…' : 'None Found', icon: 'camera', disabled: !hidden, title: hidden ? 'The browser lists the cameras once the page may use one: it asks' : 'No camera is connected' }]
+            : []),
+        ],
+        camera >= 0 ? state.camera : '',
+      ),
+      title: env.cameraError ?? 'The webcam facing you that watches your eyes, for Eye Aim (choosing one asks to use it)',
+    },
+    {
+      id: 'calibrate',
+      label: eye.calibrated ? `Calibrate Eye Aim: ±${Math.round(eye.error)} px` : 'Calibrate Eye Aim: Not Yet',
+      icon: 'calibrate',
+      disabled: camera < 0,
+      title: camera < 0 ? 'Choose an Eye Camera first' : 'Look at red dots round the screen until the game has learned where you look (about 30 s)',
+    },
+    {
+      id: 'eyeMode',
+      label: `Eye Aim: ${EYE_LABELS[eye.calibrated ? state.eyeMode : 'off'] ?? 'Off'}`,
+      icon: state.eyeMode !== 'off' && eye.calibrated ? 'eyeOn' : 'eyeOff',
+      disabled: !eye.calibrated,
+      title: eye.calibrated
+        ? 'Experimental. Like a gyro: the view turns toward where you look, bringing it to the middle. The arrow still flies where the bow points'
+        : 'Choose an Eye Camera and Calibrate Eye Aim first',
+    },
+    {
+      id: 'eyeSmoothing',
+      label: `Eye Smoothing: ${percent(state.eyeSmoothing)}`,
+      icon: 'smoothing',
+      slider: { ...EYE_SMOOTHING, value: state.eyeSmoothing },
+      disabled: !eye.calibrated,
+      title: eye.calibrated ? 'More: a steadier gaze point that follows your eyes more slowly' : 'Calibrate Eye Aim first',
+    },
+    // --- Display ---
+    {
+      id: 'view',
+      label: `View Mode: ${VIEW_LABELS[state.view]}`,
+      icon: VIEW_ICONS[state.view],
+      dropdown: dropdown(
+        state,
+        'view',
+        VIEWS.map((view) => {
+          const unavailable = !env.views.includes(view);
+          return {
+            value: view,
+            label: VIEW_LABELS[view],
+            icon: VIEW_ICONS[view],
+            disabled: unavailable,
+            title: unavailable ? (XR_VIEWS.includes(view) ? NO_XR : `A headset's browser can't show ${VIEW_LABELS[view]}`) : undefined,
+          };
+        }),
+        state.view,
+      ),
+    },
+    {
+      id: 'stereoDepth',
+      label: `3D Depth: ${percent(state.stereoDepth)}`,
+      icon: 'stereoDepth',
+      slider: { ...STEREO_DEPTH, value: state.stereoDepth },
+      disabled: !screenStereo,
+      title: screenStereo ? 'How far apart the eyes are: more for stronger 3D, 0% for flat' : 'Needs a 3D View Mode',
+    },
+    {
+      id: 'stereoConvergence',
+      label: `3D Convergence: ${metres(state.stereoConvergence)}`,
+      icon: 'stereoConvergence',
+      slider: { ...STEREO_CONVERGENCE, value: state.stereoConvergence },
+      disabled: !screenStereo,
+      title: screenStereo ? "The distance that sits at the screen's depth: nearer comes out of the screen, farther goes behind it" : 'Needs a 3D View Mode',
+    },
+    {
+      id: 'background',
+      label: `Background: ${BACKGROUND_LABELS[state.background]}`,
+      icon: state.background,
+      dropdown: dropdown(
+        state,
+        'background',
+        BACKGROUNDS.map((b) => ({ value: b, label: BACKGROUND_LABELS[b], icon: b, disabled: b === 'passthrough', title: b === 'passthrough' ? NO_XR : undefined })),
+        state.background,
+      ),
+    },
+    {
+      id: 'skybox',
+      label: `Skybox: ${SKYBOX_LABELS[state.skybox] ?? SKYBOX_LABELS.stars}`,
+      icon: 'skybox',
+      disabled: state.background !== 'skybox',
+      title: state.background === 'skybox' ? 'The sky: the stars (a night on the range) or a day sky' : 'Needs Background: Skybox',
+      dropdown: dropdown(state, 'skybox', SKYBOXES.map((k) => ({ value: k, label: SKYBOX_LABELS[k], icon: 'skybox' })), state.skybox),
+    },
+    {
+      id: 'solidColor',
+      label: `Solid Color: ${(state.solidColor ?? SOLID_BACKGROUND).toUpperCase()}`,
+      icon: 'solid',
+      color: { value: state.solidColor ?? SOLID_BACKGROUND },
+      disabled: state.background !== 'solid',
+      title: state.background === 'solid' ? 'The colour behind everything (and the haze in the distance)' : 'Needs Background: Solid',
+    },
+    {
+      id: 'vsync',
+      label: `VSync: ${onOff(state.vsync)}`,
+      icon: state.vsync ? 'vsyncOn' : 'vsyncOff',
+      title: 'On: a frame per display refresh. Off: frames as fast as they can be drawn',
+    },
+    {
+      id: 'xrResolution',
+      label: `XR Resolution: ${percent(state.xrResolution)}`,
+      icon: 'xrResolution',
+      slider: { ...XR_RESOLUTION, value: state.xrResolution },
+      disabled: true,
+      title: 'Needs an XR View Mode',
+    },
+    // --- Accessibility ---
+    {
+      id: 'volume',
+      label: `Volume: ${state.volume > 0 ? percent(state.volume) : 'Off'}`,
+      icon: state.volume > 0 ? 'soundOn' : 'soundOff',
+      slider: { ...VOLUME, value: state.volume },
+      title: 'Every sound: the bow, the arrows, the round and the menu tick',
+    },
+    {
+      id: 'vibration',
+      label: `Vibration: ${state.vibration > 0 ? percent(state.vibration) : 'Off'}`,
+      icon: state.vibration > 0 ? 'vibrationOn' : 'vibrationOff',
+      slider: { ...VIBRATION, value: state.vibration },
+      title: "The gamepad's rumble: loosing an arrow, and a hit (above 100%: stronger)",
+    },
+    { id: 'textSize', label: `Text Size: ${percent(state.textSize)}`, icon: 'textSize', slider: { ...TEXT_SIZE, value: state.textSize } },
+    {
+      id: 'controllerGuide',
+      label: `XR Control Guides: ${onOff(state.controllerGuide)}`,
+      icon: state.controllerGuide ? 'controllerGuideOn' : 'controllerGuideOff',
+      disabled: true,
+      title: NO_XR,
+    },
+  ];
+  return Object.fromEntries(items.map((item) => [item.id, item]));
+}
+
+/**
+ * Every label the settings can show (with names as long as a gamepad's or camera's are likely
+ * to be), so the panel sizes itself to the widest and doesn't change width as values change.
+ */
+function labelSets(env) {
+  const labels = new Set();
+  const sliderNames = new Set();
+  const longEnv = {
+    ...env,
+    gamepads: [{ id: 'Wireless Controller Pro' }],
+    gyro: { supported: true, name: 'DualSense (USB)' },
+    cameras: [{ deviceId: 'x', label: 'Logi C270 HD WebCam' }],
+    eye: { calibrated: true, error: 188 },
+  };
+  for (const flag of [false, true])
+    for (const background of BACKGROUNDS)
+      for (const view of VIEWS)
+        for (const gyroMode of GYRO_MODES)
+          for (const eyeMode of EYE_MODES) {
+            const state = {
+              groups: [], dropdowns: [], sightPins: flag, clearArmed: flag, gamepad: flag ? 'Wireless Controller Pro' : 'auto', aimSensitivity: AIM_SENSITIVITY.max,
+              invertY: flag, gyroMode, gyroSensitivity: GYRO_SENSITIVITY.max, camera: flag ? 'x' : '', eyeMode, eyeSmoothing: EYE_SMOOTHING.max, view,
+              stereoDepth: STEREO_DEPTH.max, stereoConvergence: STEREO_CONVERGENCE.max, background, skybox: flag ? 'day' : 'stars', solidColor: '#ffffff', vsync: flag, xrResolution: 1, volume: 1, vibration: VIBRATION.max,
+              textSize: TEXT_SIZE.max, controllerGuide: flag,
+            };
+            for (const e of [env, { ...longEnv, inRound: flag }])
+              for (const item of Object.values(settingsById(state, e))) {
+                labels.add(item.label);
+                if (item.slider) sliderNames.add(splitLabel(item.label).name);
+              }
+          }
+  labels.add('Find Gyro Controller: Not Found');
+  labels.add('Find Gyro Controller: No Gyro in It');
+  labels.add('Gyro Controller: PS4-Style Controller');
+  for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
+  for (const c of COURSES) labels.add(`Course: ${c.name}`);
+  return { labels: [...labels], sliderNames: [...sliderNames] };
+}
+
+export const possibleLabels = (env) => labelSets(env).labels;
+export const possibleSliderNames = (env) => labelSets(env).sliderNames;

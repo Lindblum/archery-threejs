@@ -1,0 +1,832 @@
+// The game: the world (world.js), the player walking it with the bow (bow.js), the arrows
+// (arrows.js), the course and the round (course.js), and the drawing, in Normal or 3D: SBS views, of the world,
+// the bow over it, and an overlay canvas with the aim's marks (the reticle, the sight pins, where
+// the eyes look, the targets' markers and the points scored).
+//
+// The bow: raised (L2, or the left button held), then pulled back (R2 held, or the left button
+// still held). The longer it's pulled, up to full draw in a second and a bit, the faster and
+// straighter the arrow flies. Held at full draw for long, the aim starts to wander (the arms
+// tire). Let go (R2, or the left button) and it's loosed; the next arrow's nocked in half a second.
+//
+// Aiming: the mouse and the right stick turn the view; Controls → Gyro Aim adds the controller's
+// own turning; Eye Aim, like a gyro, turns the view toward where you look. The arrow always flies
+// where the bow points: the middle of the view.
+//
+// Practice (phase 'practice', where it starts): the practice range, no clock; every hit shows its
+// points, but none are kept. A course's round: a countdown, then the course's seconds to hit every
+// target. Each target scores once, for its first arrow (the ring, more for a longer shot); every
+// target hit before the end adds a bonus for the seconds left. Then 'done', with the result.
+// Paused while Options or the eye calibration is open.
+//
+// React (App.jsx) hears of it through subscribe(): a snapshot of the round, a few times a second.
+
+import * as THREE from 'three';
+import { buildWorld } from './world.js';
+import { Bow } from './bow.js';
+import { Arrows, GRAVITY } from './arrows.js';
+import { Input } from './input.js';
+import { readPadPose, takeGyro } from './gyro.js';
+import { BODY as EDGE, CLEAR_BONUS_PER_SECOND, COUNTDOWN_SECONDS, FACE_HEIGHT, PATH_WIDTH, PRACTICE, courseById, isX, ringAt, shotPoints } from './course.js';
+import { playBeep, playEnd, playHit, playLoose, playScore, playWarn, startCreak } from '../sound.js';
+
+const EYE_HEIGHT = 1.62;
+const BODY = 0.35; // the player's radius, against walls and trunks
+const WALK = 3.8;
+const RUN = 6.5;
+const WALK_DRAWN = 1.6;
+const FOV = 72;
+const FOV_DRAWN = 46; // at full draw
+const RAISE_S = 0.28; // raising or lowering the bow
+const PULL_S = 1.15; // pulling to full draw
+const NOCK_S = 0.5; // the next arrow on the string
+const MIN_PULL = 0.06; // let go before this: no shot
+const SPEED_MIN = 16; // m/s, barely pulled...
+const SPEED_MAX = 82; // ...and at full draw
+const SPREAD_MAX = 4; // degrees off (1 sd), barely pulled...
+const SPREAD_MIN = 0.1; // ...and at full draw
+const TIRE_AFTER = 3.5; // s at full draw before the aim starts to wander
+const PIN_DISTANCES = [10, 20, 30, 40, 50];
+
+const DEG = Math.PI / 180;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/** The arrow's speed (m/s) and spread (degrees, 1 sd) at `pull` (0..1). */
+export const shotSpeed = (pull) => SPEED_MIN + (SPEED_MAX - SPEED_MIN) * pull ** 0.85;
+export const shotSpread = (pull) => SPREAD_MIN + (SPREAD_MAX - SPREAD_MIN) * (1 - pull) ** 1.6;
+
+/** A sample of the normal distribution (Box–Muller). */
+function gauss() {
+  return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+}
+
+export class Game {
+  constructor(container, overlay) {
+    this.container = container;
+    this.overlay = overlay;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.autoClear = false;
+    container.appendChild(this.renderer.domElement);
+    this.canvas = this.renderer.domElement;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 2000);
+    this.camera.rotation.order = 'YXZ';
+    this.stereo = new THREE.StereoCamera();
+    this.world = buildWorld(this.scene);
+    this.course = courseById(PRACTICE);
+    this.world.setCourse(this.course);
+    this.arrows = new Arrows(this.scene);
+
+    // the bow, drawn over the world (its own scene, after the depth is cleared)
+    this.viewScene = new THREE.Scene();
+    this.viewScene.add(new THREE.HemisphereLight('#dfeaf5', '#4a5a2a', 1.4));
+    const key = new THREE.DirectionalLight('#fff4e0', 1.6);
+    key.position.set(-1, 2, 1);
+    this.viewScene.add(key);
+    this.holder = new THREE.Group();
+    this.viewScene.add(this.holder);
+    this.bow = new Bow();
+    this.holder.add(this.bow.group);
+
+    this.input = new Input(this.canvas);
+    this.settings = {
+      view: 'normal', stereoDepth: 1, stereoConvergence: 10, background: 'skybox', skybox: 'stars', solidColor: '#242424', vsync: true, aimSensitivity: 1, invertY: false,
+      gyroMode: 'off', gyroSensitivity: 1, eyeMode: 'off', sightPins: true, vibration: 1, gamepad: 'auto',
+    };
+    this.eyeSource = null;
+    this.pausedBy = new Set();
+    this.listeners = new Set();
+
+    this.player = { pos: new THREE.Vector3(), yaw: 0, pitch: 0 };
+    this.toStart();
+    this.bowState = { raise: 0, pull: 0, nock: 0, full: 0, kick: 0, wanted: false, source: 'mouse' };
+    this.sway = { t: 0, yaw: 0, pitch: 0 };
+    this.aim = new THREE.Vector2(0, 0); // where the arrow goes, in the view (normalised device coordinates)
+    this.gaze = null; // where the eyes look, in the same, or null
+    this.popups = [];
+    this.round = this.freshRound('practice');
+    this.creak = null;
+    this.lastEmit = 0;
+    this.lastSecond = null;
+    this.raycaster = new THREE.Raycaster();
+
+    this.onResize = () => this.resize();
+    window.addEventListener('resize', this.onResize);
+    this.onClick = () => {
+      if (!this.paused && this.active) this.input.lock();
+    };
+    this.canvas.addEventListener('click', this.onClick);
+    this.onLockChange = () => {
+      if (!this.input.locked && this.active && !this.paused) this.emit('lockLost');
+      this.emitSnapshot(true);
+    };
+    document.addEventListener('pointerlockchange', this.onLockChange);
+    this.resize();
+    this.world.setBackground(this.settings);
+
+    this.last = performance.now();
+    this.running = true;
+    // (development only, for screenshots: ?test=draw&pull=0.7 holds the bow up mid-round;
+    // ?course=garden&yaw=30 starts on that course, turned)
+    if (import.meta.env.DEV) {
+      const q = new URLSearchParams(location.search);
+      if (q.get('course')) {
+        this.startRound(q.get('course'));
+        if (this.round.phase === 'countdown') this.round.phase = 'playing';
+        this.player.yaw += Number(q.get('yaw') ?? 0) * DEG;
+        this.player.pitch = Number(q.get('pitch') ?? 0) * DEG;
+        if (q.get('x')) this.player.pos.set(Number(q.get('x')), this.player.pos.y, Number(q.get('z')));
+      }
+      if (q.get('test') === 'draw') {
+        if (this.round.phase === 'practice') this.round = this.freshRound('playing');
+        this.testHold = { pull: Number(q.get('pull') ?? 1), yaw: Number(q.get('yaw') ?? 0) };
+      }
+      if (q.get('test') === 'done') {
+        this.startRound('meadow');
+        Object.assign(this.round, { phase: 'playing', time: 23.4, score: 287, hits: 12, arrows: 17, scoringArrows: 12, bullseyes: 4, xs: 1, longest: 61.2 });
+        this.endRound(true);
+      }
+    }
+    this.schedule();
+  }
+
+  freshRound(phase) {
+    return { phase, time: this.course.seconds ?? 0, countdown: COUNTDOWN_SECONDS, clock: 0, score: 0, hits: 0, arrows: 0, bullseyes: 0, xs: 0, scoringArrows: 0, longest: 0, result: null };
+  }
+
+  dispose() {
+    this.running = false;
+    this.renderer.setAnimationLoop(null);
+    window.removeEventListener('resize', this.onResize);
+    this.canvas.removeEventListener('click', this.onClick);
+    document.removeEventListener('pointerlockchange', this.onLockChange);
+    this.input.dispose();
+    this.creak?.stop();
+    this.renderer.dispose();
+    this.canvas.remove();
+  }
+
+  // --- for App.jsx ---
+
+  /** `fn(event)`: 'snapshot' (see snapshot) a few times a second, 'lockLost' (the mouse freed mid-round). */
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  emit(type) {
+    for (const l of this.listeners) l(type, this.snapshot());
+  }
+
+  emitSnapshot(force = false) {
+    const now = performance.now();
+    if (!force && now - this.lastEmit < 100) return;
+    this.lastEmit = now;
+    this.emit('snapshot');
+  }
+
+  /** Whether the player's at the bow: practising, or in a round (not its result). */
+  get active() {
+    const p = this.round.phase;
+    return p === 'practice' || p === 'playing' || p === 'countdown';
+  }
+
+  /** The round as React shows it. */
+  snapshot() {
+    const r = this.round;
+    return {
+      phase: r.phase,
+      course: this.course.id,
+      courseName: this.course.name,
+      time: r.time,
+      countdown: r.countdown,
+      score: r.score,
+      hits: r.hits,
+      total: this.world.targets.length,
+      arrows: r.arrows,
+      result: r.result,
+      locked: this.input.locked,
+      paused: this.paused,
+    };
+  }
+
+  setSettings(settings) {
+    const before = this.settings;
+    this.settings = { ...before, ...settings };
+    const s = this.settings;
+    if (s.background !== before.background || s.skybox !== before.skybox || s.solidColor !== before.solidColor) this.world.setBackground(s);
+    if (settings.vsync !== undefined && settings.vsync !== before.vsync) this.schedule();
+    if (settings.view && settings.view !== before.view) this.resize();
+    this.input.padId = this.settings.gamepad;
+  }
+
+  /** `fn()` → the gaze, { x, y } (shares of the view) or null. */
+  setEyeSource(fn) {
+    this.eyeSource = fn;
+  }
+
+  /** Paused while any reason is set ('menu', 'wizard', …). */
+  setPaused(reason, on) {
+    if (on) this.pausedBy.add(reason);
+    else this.pausedBy.delete(reason);
+    if (on) {
+      this.input.unlock();
+      this.letDown();
+    }
+    this.emitSnapshot(true);
+  }
+
+  get paused() {
+    return this.pausedBy.size > 0;
+  }
+
+  lock() {
+    this.input.lock();
+  }
+
+  /** The player at the course's start, looking down it. */
+  toStart() {
+    const s = this.course.start;
+    this.player.pos.set(s.x, s.y ?? 0, s.z);
+    this.player.yaw = (s.yaw ?? 0) * DEG;
+    this.player.pitch = 0;
+  }
+
+  /** To the course `id` (built anew if it's another), the arrows gathered, the player at its start. */
+  setCourse(id) {
+    const course = courseById(id);
+    if (course !== this.course) {
+      this.course = course;
+      this.world.setCourse(course);
+    } else this.world.reset();
+    this.arrows.clear();
+    this.popups = [];
+    this.letDown();
+    this.toStart();
+  }
+
+  /** A round of course `id` (this one if not given); Practice goes to practice. */
+  startRound(id = this.course.id) {
+    if (id === PRACTICE) {
+      this.toPractice();
+      return;
+    }
+    this.setCourse(id);
+    this.round = this.freshRound('countdown');
+    this.lastSecond = null;
+    playBeep(false);
+    this.emitSnapshot(true);
+  }
+
+  /** To the practice range: no clock, no score. */
+  toPractice() {
+    this.setCourse(PRACTICE);
+    this.round = this.freshRound('practice');
+    this.emitSnapshot(true);
+  }
+
+  /** Every arrow gathered up (Practice's Gather Arrows). */
+  gatherArrows() {
+    this.arrows.clear();
+    this.emitSnapshot(true);
+  }
+
+  // --- the loop ---
+
+  schedule() {
+    this.renderer.setAnimationLoop(null);
+    clearTimeout(this.timer);
+    if (!this.running) return;
+    if (this.settings.vsync) this.renderer.setAnimationLoop(() => this.frame());
+    else {
+      const channel = new MessageChannel();
+      const step = () => {
+        if (!this.running || this.settings.vsync) return;
+        this.frame();
+        channel.port2.postMessage(0);
+      };
+      channel.port1.onmessage = step;
+      channel.port2.postMessage(0);
+    }
+  }
+
+  frame() {
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - this.last) / 1000);
+    this.last = now;
+    this.update(dt);
+    this.render();
+    this.drawOverlay();
+    this.emitSnapshot();
+  }
+
+  resize() {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.size = { w, h };
+    this.renderer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    const o = this.overlay;
+    o.width = Math.round(w * devicePixelRatio);
+    o.height = Math.round(h * devicePixelRatio);
+    o.style.width = `${w}px`;
+    o.style.height = `${h}px`;
+  }
+
+  update(dt) {
+    const r = this.round;
+    const active = !this.paused && this.active;
+    const zoom = this.camera.fov / FOV;
+    const intent = this.input.read(dt, { sensitivity: this.settings.aimSensitivity, invertY: this.settings.invertY, drawn: this.bowState.raise > 0.5, zoom });
+    const gyro = takeGyro(); // (always taken, so turns made while paused don't pile up)
+    if (intent.pad) readPadPose(intent.pad, dt);
+    this.updateGaze();
+
+    if (active) {
+      // the clock
+      if (r.phase === 'countdown') {
+        const before = Math.ceil(r.countdown);
+        r.countdown -= dt;
+        if (Math.ceil(r.countdown) < before && r.countdown > 0) playBeep(false);
+        if (r.countdown <= 0) {
+          r.phase = 'playing';
+          playBeep(true);
+          this.emitSnapshot(true);
+        }
+      } else if (r.phase === 'playing') {
+        r.time = Math.max(0, r.time - dt);
+        r.clock += dt;
+        const second = Math.ceil(r.time);
+        if (second <= 10 && second !== this.lastSecond && second > 0) playWarn();
+        this.lastSecond = second;
+        if (r.time <= 0) this.endRound(false);
+      }
+      this.look(intent, gyro, dt);
+      this.walk(intent, dt);
+      this.updateBow(intent, dt, r.phase === 'playing' || r.phase === 'practice');
+      if (r.phase === 'practice') r.clock += dt; // (the moving targets keep moving)
+    } else {
+      // a round's result: the view drifts gently over the course
+      if (r.phase === 'done') {
+        this.player.yaw = (this.course.start.yaw ?? 0) * DEG + Math.sin(performance.now() / 9000) * 0.25;
+        this.player.pitch = this.course.start.y ? -0.15 : 0.02;
+      }
+      this.updateBow({ draw: false, pull: false, source: 'mouse' }, dt, false);
+    }
+    this.world.update(r.clock);
+    this.scene.updateMatrixWorld();
+    this.checkSight(dt);
+    if (!this.paused) this.arrows.update(dt, this.world, (arrow, hit) => this.onArrowHit(arrow, hit));
+    this.popups = this.popups.filter((p) => (p.age += dt) < 1.6);
+
+    // the camera, the bow in front of it, and the sun's shadows round the player
+    const sway = this.sway;
+    this.camera.position.set(this.player.pos.x, EYE_HEIGHT + this.player.pos.y, this.player.pos.z);
+    this.camera.rotation.set(this.player.pitch + sway.pitch * DEG, this.player.yaw + sway.yaw * DEG, 0);
+    const b = this.bowState;
+    const fov = FOV + (FOV_DRAWN - FOV) * b.raise * (0.35 + 0.65 * b.pull);
+    if (Math.abs(fov - this.camera.fov) > 0.01) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
+    this.camera.updateMatrixWorld();
+    this.holder.position.copy(this.camera.position);
+    this.holder.quaternion.copy(this.camera.quaternion);
+    this.bow.update(b.raise, b.pull, b.nock <= 0 && r.phase !== 'done', b.kick);
+    const sun = this.world.sun;
+    sun.target.position.set(this.player.pos.x, 0, this.player.pos.z - 30);
+    sun.position.copy(sun.target.position).add(new THREE.Vector3(-0.45, 0.62, 0.35).normalize().multiplyScalar(100));
+  }
+
+  /**
+   * Which targets the player can see (every 0.2 s): a line from the eyes to each face's middle,
+   * not through a wall, a tree or a bank. Out of sight, a target's marker is drawn faint.
+   */
+  checkSight(dt) {
+    this.sightIn = (this.sightIn ?? 0) - dt;
+    if (this.sightIn > 0) return;
+    this.sightIn = 0.2;
+    const eye = new THREE.Vector3(this.player.pos.x, EYE_HEIGHT + this.player.pos.y, this.player.pos.z);
+    const blockers = { targets: [], trees: this.world.trees, walls: this.world.walls, banks: this.world.banks };
+    for (const t of this.world.targets) {
+      const middle = t.group.localToWorld(new THREE.Vector3(0, FACE_HEIGHT, t.faceZ + 0.05));
+      t.seen = !this.arrows.firstHit(eye, middle, blockers);
+    }
+  }
+
+  /** Where the eyes look now (Eye Aim on), in the view's device coordinates. */
+  updateGaze() {
+    const mode = this.settings.eyeMode;
+    const g = mode !== 'off' ? this.eyeSource?.() : null;
+    this.gaze = g ? new THREE.Vector2(clamp(g.x, 0, 1) * 2 - 1, 1 - clamp(g.y, 0, 1) * 2) : null;
+    this.aim.set(0, 0); // (the bow's aim: the eyes only turn the view, see look)
+  }
+
+  look(intent, gyro, dt) {
+    const p = this.player;
+    const drawn = this.bowState.raise > 0.5;
+    p.yaw += intent.look.yaw * DEG;
+    p.pitch += intent.look.pitch * DEG;
+    const gm = this.settings.gyroMode;
+    if (gm === 'always' || (gm === 'drawn' && drawn)) {
+      p.yaw += gyro.yaw * this.settings.gyroSensitivity * DEG;
+      p.pitch += gyro.pitch * this.settings.gyroSensitivity * DEG;
+    }
+    // Eye Aim → Steer: as a gyro would, the view turns toward where you look, at a rate in step
+    // with how far off the middle that is. Keep looking at a target and it comes to the middle,
+    // slowing as it nears (the gaze nears the middle with it). Past a small still patch, so the
+    // reticle can be held; quicker with the bow up.
+    if (this.settings.eyeMode === 'steer' && this.gaze) {
+      const DEAD = 0.06; // (a share of the half-view)
+      const SETTLE_S = drawn ? 0.45 : 0.7; // the time to close most (63%) of the gap
+      const MAX_RATE = 120 * DEG; // per second
+      const tanY = Math.tan((this.camera.fov * DEG) / 2);
+      const tanX = tanY * this.camera.aspect;
+      const mag = this.gaze.length();
+      if (mag > DEAD) {
+        const k = (mag - DEAD) / mag; // (the still patch taken off, smoothly)
+        const offYaw = Math.atan(this.gaze.x * k * tanX);
+        const offPitch = Math.atan(this.gaze.y * k * tanY);
+        const step = (off) => clamp(off / SETTLE_S, -MAX_RATE, MAX_RATE) * dt;
+        p.yaw -= step(offYaw);
+        p.pitch += step(offPitch);
+      }
+    }
+    p.pitch = clamp(p.pitch, -80 * DEG, 80 * DEG);
+  }
+
+  walk(intent, dt) {
+    const p = this.player;
+    const { x, y } = intent.move;
+    const len = Math.hypot(x, y);
+    if (len > 0) {
+      const speed = this.bowState.raise > 0.3 ? WALK_DRAWN : intent.run ? RUN : WALK;
+      const s = (speed * dt * Math.min(1, len)) / len;
+      const sin = Math.sin(p.yaw);
+      const cos = Math.cos(p.yaw);
+      p.pos.x += (x * cos - y * sin) * s;
+      p.pos.z += (-x * sin - y * cos) * s;
+    }
+    const b = this.course.bounds;
+    // not through a target's stand, nor a tree's trunk
+    const pushOut = (cx, cz, reach) => {
+      const dx = p.pos.x - cx;
+      const dz = p.pos.z - cz;
+      const d = Math.hypot(dx, dz);
+      if (d < reach && d > 1e-6) {
+        p.pos.x = cx + (dx / d) * reach;
+        p.pos.z = cz + (dz / d) * reach;
+      }
+    };
+    for (const t of this.world.targets) {
+      if (t.group.position.y > p.pos.y + 2) continue;
+      pushOut(t.group.position.x, t.group.position.z, t.raised ? 1.4 : 1.0);
+    }
+    for (const t of this.world.trees) {
+      if (Math.abs(t.x - p.pos.x) < 2 && Math.abs(t.z - p.pos.z) < 2) pushOut(t.x, t.z, 0.3 + BODY);
+    }
+    // not through a wall (those at the player's height): pushed out the nearest way
+    for (const w of this.world.walls) {
+      if (w.y > p.pos.y + 1.8 || w.y + w.h < p.pos.y + 0.1) continue;
+      const hx = w.w / 2 + BODY;
+      const hz = w.d / 2 + BODY;
+      const dx = p.pos.x - w.x;
+      const dz = p.pos.z - w.z;
+      if (Math.abs(dx) >= hx || Math.abs(dz) >= hz) continue;
+      if (hx - Math.abs(dx) < hz - Math.abs(dz)) p.pos.x = w.x + Math.sign(dx || 1) * hx;
+      else p.pos.z = w.z + Math.sign(dz || 1) * hz;
+    }
+    // on a trail: back onto it, within its edges
+    const path = this.course.path;
+    if (path) {
+      const room = PATH_WIDTH / 2 - EDGE;
+      let best = null;
+      for (let i = 1; i < path.length; i++) {
+        const [ax, az] = path[i - 1];
+        const [bx, bz] = path[i];
+        const dx = bx - ax;
+        const dz = bz - az;
+        const t = clamp(((p.pos.x - ax) * dx + (p.pos.z - az) * dz) / (dx * dx + dz * dz), 0, 1);
+        const cx = ax + dx * t;
+        const cz = az + dz * t;
+        const d = Math.hypot(p.pos.x - cx, p.pos.z - cz);
+        if (!best || d < best.d) best = { d, cx, cz };
+      }
+      if (best.d > room) {
+        p.pos.x = best.cx + ((p.pos.x - best.cx) / best.d) * room;
+        p.pos.z = best.cz + ((p.pos.z - best.cz) / best.d) * room;
+      }
+    }
+    // the course's bounds (on the range, the shooting box: not over the line)
+    p.pos.x = clamp(p.pos.x, b.minX + EDGE, b.maxX - EDGE);
+    p.pos.z = clamp(p.pos.z, b.minZ + EDGE, b.maxZ - EDGE);
+  }
+
+  /** The bow: raised, pulled, loosed or let down, as the intent says (see the top of the file). */
+  updateBow(intent, dt, canShoot) {
+    const b = this.bowState;
+    if (this.testHold) {
+      b.raise = 1;
+      b.pull = this.testHold.pull;
+      this.player.yaw = this.testHold.yaw * DEG;
+      return;
+    }
+    b.nock = Math.max(0, b.nock - dt);
+    b.kick = Math.max(0, b.kick - dt * 6);
+    const wasWanted = b.wanted;
+    b.wanted = intent.draw;
+    if (intent.draw) b.source = intent.source;
+    b.raise = clamp(b.raise + (intent.draw ? dt : -dt) / RAISE_S, 0, 1);
+    if (!intent.pull) b.needRelease = false; // (after a shot, the pull is let go before the next)
+    const ready = b.raise >= 1 && b.nock <= 0 && canShoot && !b.needRelease;
+    if (intent.draw && intent.pull && ready) {
+      b.pull = Math.min(1, b.pull + dt / PULL_S);
+      if (!this.creak) this.creak = startCreak();
+    } else if (b.pull > 0) {
+      // let go: loosed (the pull let go with the bow still up, or the mouse let go), or let down
+      const loose = canShoot && !intent.cancel && b.pull >= MIN_PULL && (intent.draw ? !intent.pull : wasWanted && b.source === 'mouse');
+      if (loose) this.loose();
+      else b.pull = Math.max(0, b.pull - dt * 4);
+      if (loose) b.pull = 0;
+    }
+    this.creak?.set(b.pull, intent.pull && ready);
+    if (b.pull === 0 && this.creak && !intent.pull) {
+      this.creak.stop();
+      this.creak = null;
+    }
+    // full draw: held long, the arms tire and the aim wanders
+    b.full = b.pull >= 1 ? b.full + dt : 0;
+    const tire = Math.max(0, b.full - TIRE_AFTER);
+    const amp = b.raise * (0.07 + 0.35 * (1 - b.pull) * b.pull + Math.min(1.4, tire * 0.35));
+    const s = this.sway;
+    s.t += dt;
+    s.yaw = amp * (Math.sin(s.t * 1.3) * 0.6 + Math.sin(s.t * 2.9 + 1) * 0.4);
+    s.pitch = amp * (Math.sin(s.t * 1.7 + 2) * 0.6 + Math.sin(s.t * 3.7) * 0.4);
+    if (b.pull >= 1 && b.full < dt * 1.5) this.input.rumble(0, 0.25 * this.settings.vibration, 50); // (a tap at full draw)
+  }
+
+  /** Lets the bow down: the pull gone, no shot. */
+  letDown() {
+    this.bowState.pull = 0;
+    this.bowState.full = 0;
+    this.creak?.stop();
+    this.creak = null;
+  }
+
+  /** Looses the arrow at the current pull, through the aim point, a little off as the spread says. */
+  loose() {
+    const b = this.bowState;
+    const pull = b.pull;
+    this.raycaster.setFromCamera(this.aim, this.camera);
+    const dir = this.raycaster.ray.direction.clone();
+    // off by the spread: a random turn about a random line across the flight
+    const off = Math.abs(gauss()) * shotSpread(pull) * DEG;
+    const across = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize().applyAxisAngle(dir, Math.random() * Math.PI * 2);
+    dir.applyAxisAngle(across, off).normalize();
+    const from = this.camera.position.clone().addScaledVector(dir, 0.3).add(new THREE.Vector3(0, -0.04, 0));
+    this.arrows.fire(from, dir.multiplyScalar(shotSpeed(pull)));
+    this.round.arrows++;
+    b.nock = NOCK_S;
+    b.needRelease = true;
+    b.kick = 1;
+    b.full = 0;
+    playLoose(pull);
+    this.input.rumble(0.45 * pull * this.settings.vibration, 0.6 * this.settings.vibration, 90);
+    this.letDown();
+  }
+
+  onArrowHit(arrow, hit) {
+    const r = this.round;
+    if (hit.kind === 'ground') {
+      playHit('ground', 0.7);
+      return;
+    }
+    if (hit.kind === 'wood' || hit.kind === 'stone') {
+      playHit('wood', hit.kind === 'stone' ? 0.8 : 1);
+      return;
+    }
+    if (hit.kind === 'hedge') {
+      playHit('ground', 0.5);
+      return;
+    }
+    playHit('target');
+    const t = hit.target;
+    const ring = hit.kind === 'face' ? ringAt(hit.r) : 0;
+    const at = new THREE.Vector3(0, FACE_HEIGHT + 0.9, 0);
+    t.group.localToWorld(at);
+    const name = isX(hit.r) ? 'X!' : ring === 10 ? 'Bullseye!' : `${ring}`;
+    const colour = ring >= 9 ? '#ffd23f' : ring >= 7 ? '#ff7a66' : '#e8ecf2';
+    // practice: the points the hit would score, nothing kept
+    if (ring && r.phase === 'practice') {
+      this.popups.push({ at, text: `${shotPoints(ring, hit.distance)}  ${name}`, sub: `${hit.distance.toFixed(0)} m`, colour, age: 0 });
+      playScore(ring);
+      return;
+    }
+    if (!ring || r.phase !== 'playing') {
+      this.popups.push({ at, text: ring ? `${ring}` : 'Straw', colour: '#e8ecf2', age: 0 });
+      return;
+    }
+    if (t.hit) {
+      this.popups.push({ at, text: `${isX(hit.r) ? 'X' : ring} (scored)`, colour: '#e8ecf2', age: 0 });
+      return;
+    }
+    t.hit = true;
+    t.flag.visible = true;
+    t.faceMat.color.set('#b9c4b4');
+    const points = shotPoints(ring, hit.distance);
+    r.score += points;
+    r.hits++;
+    r.scoringArrows++;
+    r.longest = Math.max(r.longest, hit.distance);
+    if (ring === 10) r.bullseyes++;
+    if (isX(hit.r)) r.xs++;
+    this.popups.push({ at, text: `+${points}  ${name}`, sub: `${hit.distance.toFixed(0)} m`, colour, age: 0 });
+    playScore(ring);
+    this.input.rumble(0.3 * this.settings.vibration, 0.5 * this.settings.vibration, 70);
+    if (r.hits === this.world.targets.length) this.endRound(true);
+    this.emitSnapshot(true);
+  }
+
+  endRound(cleared) {
+    const r = this.round;
+    const bonus = cleared ? Math.round(r.time * CLEAR_BONUS_PER_SECOND) : 0;
+    r.score += bonus;
+    r.phase = 'done';
+    r.result = {
+      course: this.course.id,
+      courseName: this.course.name,
+      score: r.score,
+      bonus,
+      cleared,
+      hits: r.hits,
+      total: this.world.targets.length,
+      arrows: r.arrows,
+      accuracy: r.arrows ? r.scoringArrows / r.arrows : 0,
+      bullseyes: r.bullseyes,
+      xs: r.xs,
+      longest: r.longest,
+      timeLeft: r.time,
+      aim: [this.settings.gyroMode !== 'off' ? 'Gyro' : null, this.settings.eyeMode !== 'off' ? 'Eye' : null].filter(Boolean).join(', '),
+    };
+    this.letDown();
+    this.input.unlock();
+    playEnd(cleared);
+    this.emitSnapshot(true);
+  }
+
+  // --- drawing ---
+
+  /** The eyes' parts of the screen: [{ x, width, camera, squeeze (0.5: drawn squeezed, Half), ndcX (the device x scale) }]. */
+  views() {
+    const { w } = this.size;
+    const view = this.settings.view;
+    if (view === 'normal') return [{ x: 0, width: w, camera: this.camera, squeeze: 1, ndcX: 1 }];
+    const full = view === 'sbsFull';
+    this.stereo.aspect = full ? 0.5 : 1;
+    this.stereo.eyeSep = 0.064 * this.settings.stereoDepth;
+    this.camera.focus = this.settings.stereoConvergence;
+    this.stereo.update(this.camera);
+    return [this.stereo.cameraL, this.stereo.cameraR].map((camera, i) => ({ x: (i * w) / 2, width: w / 2, camera, squeeze: full ? 1 : 0.5, ndcX: full ? 2 : 1 }));
+  }
+
+  render() {
+    const { w, h } = this.size;
+    const r = this.renderer;
+    this.currentViews = this.views();
+    r.setScissorTest(this.currentViews.length > 1);
+    for (const v of this.currentViews) {
+      r.setViewport(v.x, 0, v.width, h);
+      r.setScissor(v.x, 0, v.width, h);
+      r.clear();
+      r.render(this.scene, v.camera);
+      r.clearDepth();
+      r.render(this.viewScene, v.camera);
+    }
+    r.setScissorTest(false);
+    r.setViewport(0, 0, w, h);
+  }
+
+  /** The overlay: per eye, the targets' markers, the points scored, the reticle and the pins, the gaze. */
+  drawOverlay() {
+    const g = this.overlay.getContext('2d');
+    const { h } = this.size;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, this.overlay.width, this.overlay.height);
+    const dpr = devicePixelRatio;
+    const b = this.bowState;
+    const v3 = new THREE.Vector3();
+    for (const v of this.currentViews ?? []) {
+      const lw = v.width / v.squeeze; // (the logical width drawn in, before the squeeze)
+      g.setTransform(dpr * v.squeeze, 0, 0, dpr, dpr * (v.x + v.width / 2), dpr * (h / 2));
+      const toScreen = (ndc) => ({ x: ndc.x * v.ndcX * (lw / 2), y: -ndc.y * (h / 2) });
+      const project = (p) => {
+        v3.copy(p).project(this.camera);
+        return v3.z < 1 ? toScreen(v3) : null;
+      };
+      // the targets not yet hit: a marker above each, with its distance
+      if (this.active) {
+        g.font = '600 12px system-ui, sans-serif';
+        g.textAlign = 'center';
+        for (const t of this.world.targets) {
+          if (t.hit) continue;
+          const top = new THREE.Vector3(0, FACE_HEIGHT + 0.95, 0);
+          t.group.localToWorld(top);
+          const s = project(top);
+          if (!s || Math.abs(s.x) > lw / 2 || Math.abs(s.y) > h / 2) continue;
+          const d = top.distanceTo(this.camera.position);
+          const seen = t.seen !== false;
+          const k = seen ? 1 : 0.6; // (out of sight: smaller, faint, no distance)
+          g.fillStyle = seen ? 'rgba(255, 200, 90, 0.9)' : 'rgba(255, 200, 90, 0.35)';
+          g.beginPath();
+          g.moveTo(s.x, s.y + 6 * k);
+          g.lineTo(s.x - 5 * k, s.y);
+          g.lineTo(s.x, s.y - 6 * k);
+          g.lineTo(s.x + 5 * k, s.y);
+          g.fill();
+          if (!seen) continue;
+          g.fillStyle = 'rgba(232, 236, 242, 0.85)';
+          g.fillText(`${Math.round(d)} m`, s.x, s.y - 10);
+        }
+      }
+      // the points scored, rising and fading over where they were won
+      g.textAlign = 'center';
+      for (const p of this.popups) {
+        const s = project(p.at);
+        if (!s) continue;
+        const k = p.age / 1.6;
+        g.globalAlpha = 1 - k * k;
+        g.font = '800 22px system-ui, sans-serif';
+        g.lineWidth = 4;
+        g.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+        g.strokeText(p.text, s.x, s.y - k * 40);
+        g.fillStyle = p.colour;
+        g.fillText(p.text, s.x, s.y - k * 40);
+        if (p.sub) {
+          g.font = '600 13px system-ui, sans-serif';
+          g.strokeText(p.sub, s.x, s.y - k * 40 + 18);
+          g.fillText(p.sub, s.x, s.y - k * 40 + 18);
+        }
+        g.globalAlpha = 1;
+      }
+      // where the eyes look (Eye Aim on): a blue ring
+      if (this.gaze && this.active) {
+        const s = toScreen(this.gaze);
+        g.strokeStyle = 'rgba(90, 160, 255, 0.75)';
+        g.lineWidth = 2;
+        g.beginPath();
+        g.arc(s.x, s.y, 9, 0, Math.PI * 2);
+        g.stroke();
+      }
+      if (!this.active) continue;
+      const aim = toScreen(this.aim);
+      const pxPerRad = h / 2 / Math.tan((this.camera.fov * DEG) / 2);
+      // the reticle: a ring as wide as the spread now (two sd), and a dot
+      const spread = shotSpread(b.pull) * 2 * DEG * pxPerRad;
+      g.strokeStyle = b.pull >= 1 ? 'rgba(79, 216, 168, 0.95)' : 'rgba(255, 255, 255, 0.85)';
+      g.lineWidth = 1.5;
+      if (b.raise > 0.5) {
+        g.beginPath();
+        g.arc(aim.x, aim.y, Math.max(4, spread), 0, Math.PI * 2);
+        g.stroke();
+      }
+      g.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      g.beginPath();
+      g.arc(aim.x, aim.y, 2, 0, Math.PI * 2);
+      g.fill();
+      // the sight pins: beneath the aim, where an arrow at full draw drops to at each distance
+      if (this.settings.sightPins && b.raise > 0.5) {
+        g.globalAlpha = 0.35 + 0.65 * b.pull;
+        g.font = '600 11px system-ui, sans-serif';
+        g.textAlign = 'left';
+        for (const d of PIN_DISTANCES) {
+          const t = d / SPEED_MAX;
+          const drop = Math.atan((0.5 * GRAVITY * t * t) / d);
+          const y = aim.y + Math.tan(drop) * pxPerRad;
+          g.strokeStyle = '#ffc85a';
+          g.lineWidth = 2;
+          g.beginPath();
+          g.moveTo(aim.x - 7, y);
+          g.lineTo(aim.x + 7, y);
+          g.stroke();
+          g.fillStyle = '#ffc85a';
+          g.fillText(`${d}`, aim.x + 11, y + 4);
+        }
+        g.globalAlpha = 1;
+      }
+      // the draw: an arc under the reticle filling as it's pulled
+      if (b.raise > 0.5 && b.pull > 0) {
+        g.strokeStyle = b.pull >= 1 ? '#4fd8a8' : 'rgba(255, 255, 255, 0.8)';
+        g.lineWidth = 3;
+        g.beginPath();
+        g.arc(aim.x, aim.y, 34, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * b.pull));
+        g.stroke();
+      }
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  }
+}
