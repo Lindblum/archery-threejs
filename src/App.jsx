@@ -488,8 +488,8 @@ export default function App() {
     <div className="game-root">
       <div className="game-view" ref={container} />
       <canvas className="game-overlay" ref={overlay} />
-      {playing && !card && <Eyes sbs={sbs}>{<RoundHud snap={snap} input={input} />}</Eyes>}
-      {phase === 'practice' && !card && <Eyes sbs={sbs}>{<PracticeHud snap={snap} input={input} />}</Eyes>}
+      {playing && !card && <Eyes sbs={sbs}>{<RoundHud snap={snap} />}</Eyes>}
+      {phase === 'practice' && !card && <Eyes sbs={sbs}>{<PracticeHud snap={snap} />}</Eyes>}
       {card && (
         <div className="card-layer">
           {showBoard ? (
@@ -554,7 +554,7 @@ function Eyes({ sbs, children }) {
   );
 }
 
-function RoundHud({ snap, input }) {
+function RoundHud({ snap }) {
   if (!snap) return null;
   const low = snap.time <= 10;
   return (
@@ -575,18 +575,14 @@ function RoundHud({ snap, input }) {
         </span>
       </div>
       {snap.phase === 'countdown' && <div className="countdown">{Math.ceil(snap.countdown)}</div>}
-      {snap.paused ? (
-        <div className="hint">Paused</div>
-      ) : (
-        input === 'mk' && !snap.locked && <div className="hint">Click to aim with the mouse</div>
-      )}
+      {snap.paused && <div className="hint">Paused</div>}
     </>
   );
 }
 
 
 /** Practice: a Practice chip. */
-function PracticeHud({ snap, input }) {
+function PracticeHud({ snap }) {
   if (!snap) return null;
   return (
     <>
@@ -595,11 +591,7 @@ function PracticeHud({ snap, input }) {
           <b>Practice</b>
         </span>
       </div>
-      {snap.paused ? (
-        <div className="hint">Paused</div>
-      ) : (
-        input === 'mk' && !snap.locked && <div className="hint">Click to aim with the mouse</div>
-      )}
+      {snap.paused && <div className="hint">Paused</div>}
     </>
   );
 }
