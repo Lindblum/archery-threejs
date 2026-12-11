@@ -26,6 +26,15 @@ export function optionsPanel(menu) {
   };
 }
 
+/** The View panel's one button (threejs-ui): outside XR the headset, entering XR; in XR the monitor, back to Normal. */
+export const VIEW_TOGGLE = 'view:toggle';
+
+/** The View panel, as in the other projects: one button, never opened, beneath Options. */
+export function viewPanel(inXR) {
+  const label = inXR ? 'Normal view' : 'XR: HMD Stereo';
+  return { id: 'view', toggle: { id: VIEW_TOGGLE, icon: inXR ? 'monitor' : 'vr', label }, title: label, open: false, items: [] };
+}
+
 /** Display → Background, in list order (passthrough last). */
 export const BACKGROUNDS = ['solid', 'skybox', 'passthrough'];
 const BACKGROUND_LABELS = { solid: 'Solid', skybox: 'Skybox', passthrough: 'Passthrough (XR Only)' };
@@ -435,7 +444,7 @@ function settingsById(state, env) {
       label: `Vibration: ${state.vibration > 0 ? percent(state.vibration) : 'Off'}`,
       icon: state.vibration > 0 ? 'vibrationOn' : 'vibrationOff',
       slider: { ...VIBRATION, value: state.vibration },
-      title: "The gamepad's rumble: loosing an arrow, and a hit (above 100%: stronger)",
+      title: "The gamepad's rumble and the XR controllers' buzz: drawing (growing with the string's tension), loosing an arrow, and a hit (above 100%: stronger)",
     },
     { id: 'textSize', label: `Text Size: ${percent(state.textSize)}`, icon: 'textSize', slider: { ...TEXT_SIZE, value: state.textSize } },
     {

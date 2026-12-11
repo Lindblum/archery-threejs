@@ -38,14 +38,16 @@ export const CONTROLS = {
 function xrControls(handedness) {
   const bowHand = {
     'xr-standard-trigger': 'Pointing at a menu: press',
+    'xr-standard-squeeze': 'Pointing at a menu, hold: move it',
   };
   const drawHand = {
     'xr-standard-trigger': 'At the string, hold: nock and draw\n(farther: faster, straighter)\nLet go: loose\nPointing at a menu: press',
-    'xr-standard-squeeze': 'At the string, hold: nock and draw\nLet go: loose',
+    'xr-standard-squeeze': 'At the string, hold: nock and draw\nLet go: loose\nPointing at a menu, hold: move it',
   };
+  const held = 'Holding a menu: push / pull (up / down),\nrotate (left / right)';
   const sticks = {
-    left: { 'xr-standard-thumbstick': 'Walk, where you face\nPointing at a menu: scroll', 'y-button': 'Options' },
-    right: { 'xr-standard-thumbstick': 'Left / right: turn\nPointing at a menu: scroll', 'b-button': 'Options' },
+    left: { 'xr-standard-thumbstick': `Walk, where you face\nPointing at a menu: scroll\n${held}`, 'y-button': 'Options' },
+    right: { 'xr-standard-thumbstick': `Left / right: turn\nPointing at a menu: scroll\n${held}`, 'b-button': 'Options' },
   };
   const drawSide = handedness === 'left' ? 'left' : 'right';
   const side = (s) => ({ ...sticks[s], ...(s === drawSide ? drawHand : bowHand) });

@@ -14,26 +14,47 @@ const limbMat = new THREE.MeshStandardMaterial({ color: '#1f1f24', roughness: 0.
 const gripMat = new THREE.MeshStandardMaterial({ color: '#8a5a32', roughness: 0.9 });
 
 /** An arrow, its tip at the origin, its shaft along +z (the way it points: -z). */
+const SHAFT_RADIUS = 0.0058; // (a little thicker than a real one's ~4 mm, to be seen)
+const VANE_LENGTH = 0.075;
+
+/**
+ * One vane's shape, in the plane through the shaft: x along the shaft (its front, toward the head,
+ * at -x), y out from it. Low at the front, rising in a curve to its full height near the back.
+ */
+function vaneGeometry() {
+  const l = VANE_LENGTH / 2;
+  const shape = new THREE.Shape();
+  shape.moveTo(-l, 0);
+  shape.lineTo(l, 0);
+  shape.lineTo(l, 0.011);
+  shape.quadraticCurveTo(l - 0.012, 0.018, -l + 0.02, 0.009);
+  shape.quadraticCurveTo(-l + 0.006, 0.004, -l, 0);
+  const geo = new THREE.ShapeGeometry(shape, 6);
+  geo.rotateY(-Math.PI / 2); // (x along the shaft, +z: the front toward the head at -z)
+  geo.translate(0, SHAFT_RADIUS * 0.8, 0); // (its root on the shaft)
+  return geo;
+}
+
 export function makeArrowMesh() {
   const arrow = new THREE.Group();
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, ARROW_LENGTH - 0.04, 6), new THREE.MeshStandardMaterial({ color: '#d9d2c3', roughness: 0.6 }));
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(SHAFT_RADIUS, SHAFT_RADIUS, ARROW_LENGTH - 0.04, 8), new THREE.MeshStandardMaterial({ color: '#d9d2c3', roughness: 0.6 }));
   shaft.rotation.x = Math.PI / 2;
   shaft.position.z = 0.04 + (ARROW_LENGTH - 0.04) / 2;
   arrow.add(shaft);
-  const head = new THREE.Mesh(new THREE.ConeGeometry(0.0065, 0.045, 8), new THREE.MeshStandardMaterial({ color: '#9aa1a8', metalness: 0.8, roughness: 0.3 }));
+  const head = new THREE.Mesh(new THREE.ConeGeometry(SHAFT_RADIUS + 0.0022, 0.045, 8), new THREE.MeshStandardMaterial({ color: '#9aa1a8', metalness: 0.8, roughness: 0.3 }));
   head.rotation.x = -Math.PI / 2;
   head.position.z = 0.0225;
   arrow.add(head);
-  const vaneGeo = new THREE.PlaneGeometry(0.075, 0.018);
-  vaneGeo.translate(0, 0.009 + 0.004, 0);
+  // three vanes, 120° apart around the shaft (the cock vane coloured), each standing straight out from it
+  const vaneGeo = vaneGeometry();
   const colours = ['#ff7a66', '#f4f3ee', '#f4f3ee'];
   for (let i = 0; i < 3; i++) {
     const vane = new THREE.Mesh(vaneGeo, new THREE.MeshStandardMaterial({ color: colours[i], side: THREE.DoubleSide, roughness: 0.8 }));
-    vane.rotation.set(0, Math.PI / 2, (i * Math.PI * 2) / 3);
-    vane.position.z = ARROW_LENGTH - 0.07;
+    vane.rotation.z = (i * Math.PI * 2) / 3; // (about the shaft alone)
+    vane.position.z = ARROW_LENGTH - 0.025 - VANE_LENGTH / 2;
     arrow.add(vane);
   }
-  const nock = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.016, 6), new THREE.MeshStandardMaterial({ color: '#ff7a66' }));
+  const nock = new THREE.Mesh(new THREE.CylinderGeometry(SHAFT_RADIUS + 0.0012, SHAFT_RADIUS + 0.0012, 0.016, 8), new THREE.MeshStandardMaterial({ color: '#ff7a66' }));
   nock.rotation.x = Math.PI / 2;
   nock.position.z = ARROW_LENGTH - 0.008;
   arrow.add(nock);

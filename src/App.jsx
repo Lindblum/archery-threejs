@@ -25,6 +25,7 @@ import {
   GYRO_SENSITIVITY,
   EYE_SENSITIVITY,
   MENU_TOGGLE,
+  VIEW_TOGGLE,
   PICK_PREFIX,
   SOLID_BACKGROUND,
   parseColor,
@@ -38,6 +39,7 @@ import {
   XR_RESOLUTION,
   availableViews,
   menuItems,
+  viewPanel,
   menuNav,
   optionsPanel,
   parseSlide,
@@ -368,7 +370,10 @@ export default function App() {
   const sliderNames = useMemo(() => possibleSliderNames(labelEnv), [labelEnv]);
   const menuState = { ...settings, textSize: textSizeDrag ?? settings.textSize, groups, dropdowns, clearArmed };
   const items = open ? menuItems(menuState, env) : [];
-  const panels = [optionsPanel({ open, items, labels, sliderNames, status: open ? statusLine(snap, env) : null })];
+  const optionsShown = optionsPanel({ open, items, labels, sliderNames, status: open ? statusLine(snap, env) : null });
+  // (the View panel beneath Options, where a headset can be used: the headset, into XR; in XR, the monitor, out)
+  const viewShown = xrSupported || inXR ? viewPanel(inXR) : null;
+  const panels = viewShown ? [optionsShown, viewShown] : [optionsShown];
 
   const closeMenu = () => {
     setOpen(false);
@@ -396,6 +401,16 @@ export default function App() {
         set({ textSize: textSizeDrag });
         setTextSizeDrag(null);
       }
+      return;
+    }
+    if (id === VIEW_TOGGLE) {
+      if (inXR) {
+        viewAfterXR.current = 'normal';
+        game.current?.exitXR();
+      } else
+        game.current
+          ?.enterXR()
+          .catch((e) => setXrProblem(e?.message || "The headset wouldn't start"));
       return;
     }
     if (id === MENU_TOGGLE) {
@@ -550,7 +565,8 @@ export default function App() {
   const xrCard = inXR && card ? xrCardPanel({ showBoard, boardCourse, board, saved, result, qualifies, name }) : null;
   useEffect(() => {
     game.current?.setXRPanels({
-      menu: inXR && open ? panels[0] : null,
+      menu: inXR && open ? optionsShown : null,
+      view: inXR && open ? viewShown : null,
       card: xrCard,
       onMenu: (id) => selectRef.current(id),
       onCard: (id) => cardSelectRef.current(id),

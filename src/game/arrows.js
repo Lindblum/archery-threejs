@@ -9,7 +9,6 @@ import { BOSS_RADIUS, FACE_HEIGHT } from './course.js';
 
 export const GRAVITY = 9.81;
 const SINK = 0.12; // m an arrow's tip goes in
-const GROUND_TILT = (28 * Math.PI) / 180; // an arrow in the ground leans at least this far from flat
 
 const FORWARD = new THREE.Vector3(0, 0, -1);
 const a = new THREE.Vector3();
@@ -64,14 +63,7 @@ export class Arrows {
       if (hit) {
         arrow.pos.lerpVectors(a, b, hit.t);
         arrow.flying = false;
-        if (hit.kind === 'ground') {
-          // stuck in the ground, its tail up: at least GROUND_TILT down (a shallow one would lie flat, lost in the grass)
-          const flat = Math.hypot(arrow.vel.x, arrow.vel.z);
-          const down = Math.max(GROUND_TILT, Math.atan2(-arrow.vel.y, flat));
-          const k = flat > 1e-6 ? Math.cos(down) / flat : 0;
-          arrow.vel.set(arrow.vel.x * k, -Math.sin(down), arrow.vel.z * k);
-        }
-        this.orient(arrow);
+        this.orient(arrow); // (as it flew: in the ground too, at the angle it came down)
         arrow.mesh.position.addScaledVector(dir.copy(arrow.vel).normalize(), SINK);
         if (hit.target) hit.target.group.attach(arrow.mesh); // (rides along with a moving target)
         onHit(arrow, { ...hit, point: arrow.pos.clone(), distance: arrow.launch.distanceTo(arrow.pos) });

@@ -606,6 +606,14 @@ export class Game {
     if (intent.draw && intent.pull && ready) {
       b.pull = Math.min(1, b.pull + dt / PULL_S);
       if (!this.creak) this.creak = startCreak();
+      // a rumble growing with the string's tension, renewed before it runs out so it doesn't break
+      const now = performance.now();
+      if (now - (this.humAt ?? 0) >= 60) {
+        this.humAt = now;
+        const v = this.settings.vibration;
+        const tension = b.pull * b.pull;
+        this.input.rumble(0.25 * tension * v, (0.04 + 0.4 * tension) * v, 100);
+      }
     } else if (b.pull > 0) {
       // let go: loosed (the pull let go with the bow still up, or the mouse let go), or let down
       const loose = canShoot && !intent.cancel && b.pull >= MIN_PULL && (intent.draw ? !intent.pull : wasWanted && b.source === 'mouse');

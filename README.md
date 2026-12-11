@@ -32,15 +32,18 @@ Held past about 3.5 s, the aim wanders. **Sight Pins** (Options → Game) mark w
 
 ## XR
 
-In a WebXR headset (its browser, or a PC browser with one connected), Options → Display → View Mode →
-**XR: HMD Stereo**. The bow is in your left hand, pointing where it points. Bring your right hand to the
+In a WebXR headset (its browser, or a PC browser with one connected), the headset button beneath Options,
+or Options → Display → View Mode → **XR: HMD Stereo**. The bow is in your left hand, pointing where it points. Bring your right hand to the
 string and hold its trigger or grip to nock an arrow, draw back (about 55 cm past the string's rest is
 full draw), and let go to loose; the bow points from your drawing hand through its grip. Accessibility →
 **Handedness: Left-Handed** swaps the hands (and mirrors the bow on the screen too).
 
 The left stick walks where you face, the right turns in 30° steps. B or Y opens Options, standing before
-you; point and pull the trigger to press, the stick to scroll. The clock and score are on a plaque on the
-bow's lower limb; the round's result and the leaderboards come up as panels. Gyro, eye and mouse aiming
+you, with the monitor button beneath it to leave XR; point and pull the trigger to press, the stick to
+scroll. Point a grip at a panel and hold it to carry the panel; meanwhile that hand's stick pushes it away
+or pulls it in (up / down) and rotates it (left / right). The controllers hum as you draw, harder as the
+string's tension grows. The clock and score are on a label low in front of your chest; the round's result
+and the leaderboards come up as panels. Gyro, eye and mouse aiming
 settings are disabled in XR, and the leaderboard marks XR rounds' aim as XR.
 
 ## Courses and scoring
