@@ -23,7 +23,7 @@ export const CONTROLS = {
   },
   pad: {
     L: 'Walk / strafe',
-    L3: 'Held in: run',
+    L3: 'Press in: run (till the stick lets go)',
     R3: 'Recentre Gyro / Eye Aim',
     R: 'Turn and aim',
     LT: 'Hold: draw the bow\nLet go: let it down',
@@ -48,8 +48,8 @@ function xrControls(handedness) {
   };
   const held = 'Holding a menu: push / pull (up / down),\nrotate (left / right)';
   const sticks = {
-    left: { 'xr-standard-thumbstick': `Walk, where you face\nPointing at a menu: scroll\n${held}`, 'y-button': 'Options' },
-    right: { 'xr-standard-thumbstick': `Left / right: turn\nPointing at a menu: scroll\n${held}`, 'b-button': 'Options' },
+    left: { 'xr-standard-thumbstick': `Walk, where you face (XR Movement: Teleport:\nforward, aim the arc, let go to jump)\nPress in: run\nPointing at a menu: scroll\n${held}`, 'y-button': 'Options' },
+    right: { 'xr-standard-thumbstick': `Left / right: turn (XR Turning: Smooth or Snap)\nPointing at a menu: scroll\n${held}`, 'b-button': 'Options' },
   };
   const drawSide = handedness === 'left' ? 'left' : 'right';
   const side = (s) => ({ ...sticks[s], ...(s === drawSide ? drawHand : bowHand) });

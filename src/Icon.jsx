@@ -171,6 +171,16 @@ const smoothing = drawn('M2.75 15.5l2.5-4 2 3 2-5M10.5 12c2.5 0 3-4 5.25-4s2.5 4
 // Gather Arrows: an arrow, its head up and right, its fletching below
 const arrow = drawn('M5 19 18.5 5.5M13.5 5h5.5v5.5M5 19l-.5-3.5M5 19l3.5.5M7.5 16.5 7 13.5M7.5 16.5l3 .5');
 
+// Turning, Smooth: a circling arrow; Snap: the circle in steps
+const turnSmooth = drawn('M19.5 12a7.5 7.5 0 1 1-2.2-5.3M17.3 6.7V3M17.3 6.7H13.6');
+const turnSnap = drawn('M19.5 12h-3M12 19.5v-3M4.5 12h3M12 4.5v3M17.3 6.7V3M17.3 6.7H13.6M12 4.5a7.5 7.5 0 0 1 5.3 2.2');
+// Movement, Smooth: footsteps; Teleport: an arc landing on a ring
+const moveSmooth = drawn('M7 14.5c-1.4 0-2.25-1.5-2.25-4S5.6 5 7 5s2.25 2.5 2.25 5.5-.85 4-2.25 4ZM5.5 17.5a1.5 1.5 0 0 0 3 0M17 11.5c-1.4 0-2.25-1.5-2.25-4S15.6 2 17 2s2.25 2.5 2.25 5.5-.85 4-2.25 4ZM15.5 14.5a1.5 1.5 0 0 0 3 0');
+const moveTeleport = drawn('M3.5 20c1-9 9-14 15-9M18.5 11l-.2-3M18.5 11l-2.9.6M13 19.5a4.5 1.5 0 1 0 9 0 4.5 1.5 0 1 0-9 0Z');
+
+// Show Arrow Path: a dashed arc falling to a target's rings; off, struck through
+const arrowPathOn = drawn('M2.75 17c1.5-6 4.5-10 8-10M14 8c1.6.9 2.8 2.5 3.6 4.5M18.75 15.5v.01M21 15.5a2.25 2.25 0 1 1-4.5 0 2.25 2.25 0 0 1 4.5 0Z');
+
 // Handedness: a raised hand, its thumb to the left (the right hand, palm out); the left hand mirrored
 const HAND = 'M8 13V6a1.5 1.5 0 0 1 3 0v5M11 10.5V4.5a1.5 1.5 0 0 1 3 0v6M14 10.5V6a1.5 1.5 0 0 1 3 0v5.5M17 10a1.5 1.5 0 0 1 3 0v4a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.9-2.5L4.4 15.3a1.5 1.5 0 0 1 2.4-1.8L8 15';
 const handRight = drawn(HAND);
@@ -179,6 +189,12 @@ const handLeft = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="
 const ICONS = {
   handRight,
   handLeft,
+  arrowPathOn,
+  arrowPathOff: struck(arrowPathOn),
+  turnSmooth,
+  turnSnap,
+  moveSmooth,
+  moveTeleport,
   arrow,
   target,
   crosshair,

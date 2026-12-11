@@ -40,6 +40,8 @@ const BODY = 0.35; // the player's radius, against walls and trunks
 const WALK = 3.8;
 const RUN = 6.5;
 const WALK_DRAWN = 1.6;
+const PATH_POINTS = 300; // the arrow path's most points, one each 1/60 s of flight (5 s)
+const PATH_SKIP = 1.5; // m of it not drawn (in front of the eyes)
 const FOV = 72;
 const FOV_DRAWN = 46; // at full draw
 const RAISE_S = 0.28; // raising or lowering the bow
@@ -86,6 +88,13 @@ export class Game {
     this.course = courseById(PRACTICE);
     this.world.setCourse(this.course);
     this.arrows = new Arrows(this.scene);
+    // Accessibility → Show Arrow Path: where an arrow loosed now would fly, dashed, while the bow is drawn
+    const pathGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(PATH_POINTS * 3), 3));
+    this.pathLine = new THREE.Line(pathGeo, new THREE.LineDashedMaterial({ color: '#ffd166', dashSize: 0.6, gapSize: 0.4, transparent: true, opacity: 0.75, depthWrite: false, toneMapped: false }));
+    this.pathLine.frustumCulled = false;
+    this.pathLine.visible = false;
+    this.scene.add(this.pathLine);
+    this.pathShot = null; // XR: { from, dir, pull } while drawn (xr.js sets it each frame)
 
     // the bow, drawn over the world (its own scene, after the depth is cleared)
     this.viewScene = new THREE.Scene();
@@ -102,7 +111,7 @@ export class Game {
     this.settings = {
       view: 'normal', stereoDepth: 1, stereoConvergence: 10, background: 'skybox', skybox: 'stars', solidColor: '#242424', vsync: true, aimSensitivity: 1, invertY: false,
       gyroMode: 'off', gyroSensitivity: 1, eyeSensitivity: 1, eyeMode: 'off', sightPins: true, vibration: 1, gamepad: 'auto',
-      handedness: 'right', xrResolution: 1,
+      handedness: 'right', turning: 'smooth', movement: 'smooth', arrowPath: false, xrResolution: 1,
     };
     this.minPull = MIN_PULL;
     this.xr = new XRPlay(this); // (the camera goes on its rig, at the world's origin outside XR)
@@ -456,9 +465,50 @@ export class Game {
       this.holder.quaternion.copy(this.camera.quaternion);
       this.bow.update(b.raise, b.pull, b.nock <= 0 && r.phase !== 'done', b.kick);
     }
+    this.updatePath(xr);
     const sun = this.world.sun;
     sun.target.position.set(this.player.pos.x, 0, this.player.pos.z - 30);
     sun.position.copy(sun.target.position).add(new THREE.Vector3(-0.45, 0.62, 0.35).normalize().multiplyScalar(100));
+  }
+
+  /** Show Arrow Path: the flight an arrow loosed now would take (without the spread), to the first thing it hits. */
+  updatePath(xr) {
+    const b = this.bowState;
+    let shot = null;
+    if (this.settings.arrowPath && this.round.phase !== 'done') {
+      if (xr) shot = this.pathShot;
+      else if (b.raise > 0.5 && b.pull > 0 && b.nock <= 0) {
+        shot = { ...this.shotLine(), pull: b.pull };
+      }
+    }
+    const line = this.pathLine;
+    line.visible = !!shot && xr; // (windowed, drawOverlay draws it: the bow would hide it)
+    this.pathPoints = null;
+    if (!shot) return;
+    const pos = line.geometry.attributes.position;
+    const at = shot.from.clone();
+    const vel = shot.dir.clone().multiplyScalar(shotSpeed(shot.pull));
+    const before = new THREE.Vector3();
+    const dt = 1 / 60;
+    let n = 0;
+    let gone = 0;
+    for (let i = 0; i < PATH_POINTS * 4 && n < PATH_POINTS; i++) {
+      before.copy(at);
+      vel.y -= GRAVITY * dt;
+      at.addScaledVector(vel, dt);
+      const hit = this.arrows.firstHit(before, at, this.world);
+      if (hit) at.lerpVectors(before, at, hit.t);
+      gone += before.distanceTo(at);
+      if (gone >= PATH_SKIP) {
+        if (n === 0) pos.setXYZ(n++, before.x, before.y, before.z);
+        pos.setXYZ(n++, at.x, at.y, at.z);
+      }
+      if (hit) break;
+    }
+    line.geometry.setDrawRange(0, n);
+    if (!xr) this.pathPoints = Array.from({ length: n }, (_, i) => new THREE.Vector3().fromBufferAttribute(pos, i));
+    pos.needsUpdate = true;
+    line.computeLineDistances();
   }
 
   /**
@@ -662,14 +712,26 @@ export class Game {
   loose() {
     const b = this.bowState;
     const pull = b.pull;
-    this.raycaster.setFromCamera(this.aim, this.camera);
-    const dir = this.raycaster.ray.direction.clone();
-    const from = this.camera.position.clone().addScaledVector(dir, 0.3).add(new THREE.Vector3(0, -0.04, 0));
+    const { from, dir } = this.shotLine();
     this.fire(from, dir, pull);
     b.needRelease = true;
     b.full = 0;
     this.input.rumble(0.45 * pull * this.settings.vibration, 0.6 * this.settings.vibration, 90);
     this.letDown();
+  }
+
+  /**
+   * Windowed: where the arrow on the bow leaves from and the way it points (the bow's drawn over the
+   * world in the camera's frame, so its place is the world's too): from the rest, along the shaft.
+   * The bow's held below and left of the eye, so the arrow flies that far beside the reticle's line.
+   */
+  shotLine() {
+    this.holder.position.copy(this.camera.position);
+    this.holder.quaternion.copy(this.camera.quaternion);
+    this.holder.updateMatrixWorld(true);
+    const from = this.bow.restWorld(new THREE.Vector3());
+    const dir = new THREE.Vector3(0, 0, -1).transformDirection(this.bow.bow.matrixWorld);
+    return { from, dir };
   }
 
   /** XR: looses from `from` along `dir` (unit) at `pull` (xr.js has drawn it). */
@@ -842,6 +904,26 @@ export class Game {
           if (!seen) continue;
           g.fillStyle = 'rgba(232, 236, 242, 0.85)';
           g.fillText(`${Math.round(d)} m`, s.x, s.y - 10);
+        }
+      }
+      // Show Arrow Path (windowed): the flight on the overlay, over the bow, dashed, a ring where it lands
+      if (this.pathPoints && !this.xr?.presenting) {
+        const pts = this.pathPoints.map(project).filter(Boolean);
+        if (pts.length > 1) {
+          g.save();
+          g.strokeStyle = 'rgba(255, 209, 102, 0.9)';
+          g.lineWidth = 2;
+          g.setLineDash([7, 6]);
+          g.beginPath();
+          g.moveTo(pts[0].x, pts[0].y);
+          for (const q of pts.slice(1)) g.lineTo(q.x, q.y);
+          g.stroke();
+          g.setLineDash([]);
+          const end = pts[pts.length - 1];
+          g.beginPath();
+          g.arc(end.x, end.y, 5, 0, Math.PI * 2);
+          g.stroke();
+          g.restore();
         }
       }
       // the points scored, rising and fading over where they were won

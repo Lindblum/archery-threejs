@@ -9,8 +9,8 @@
 // Buzzes: nocking; drawing, a hum in both hands that grows with the string's tension; full draw;
 // loosing; and a hit.
 //
-// Walking: the left stick, where the head faces; the right stick, left / right, turns in steps
-// (about the head). The bounds and walls hold the head, not the rig. While a controller points at a
+// Walking: the left stick, where the head faces (L3: run), or by teleport (Accessibility → XR Movement);
+// the right stick, left / right, turns about the head (Accessibility → XR Turning: Smooth or Snap). The bounds and walls hold the head, not the rig. While a controller points at a
 // panel its stick scrolls the panel instead.
 //
 // The panels (xrPanel.js): Options (B or Y opens and closes it; it stands where you look), with the
@@ -30,7 +30,12 @@ import { startCreak, wakeSound } from '../sound.js';
 export const XR_FULL_DRAW = 0.55; // m the string comes back, past the brace, at full draw
 const BRACE = 0.06; // (the string at rest, from the arrow's rest)
 const NOCK_REACH = 0.2; // m from the string the drawing hand nocks
-const SNAP_TURN = 30; // degrees a turn of the right stick turns
+const SNAP_TURN = 30; // degrees a turn of the right stick turns (Turning: Snap)
+const SMOOTH_TURN = 120; // degrees a second at full tilt (Turning: Smooth)
+const TELEPORT_SPEED = 8; // m/s the teleport arc leaves the hand at (Movement: Teleport)...
+const TELEPORT_GRAVITY = 9.8; // ...falling as a thrown thing does
+const TELEPORT_REACH = 12; // m at most
+const TELEPORT_POINTS = 40;
 const MENU_DISTANCE = 0.65; // m before the eyes the Options panel stands
 const RAY_LENGTH = 3;
 const VIEW_GAP = 0.012; // m between Options and the View panel beneath it
@@ -129,6 +134,19 @@ export class XRPlay {
     this.popups = new Map();
 
     this.draw = { holding: false, hand: null, pull: 0, metres: 0, full: false };
+
+    // Movement: Teleport: the arc from the left hand, and the ring where it lands
+    const arcGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(TELEPORT_POINTS * 3), 3));
+    this.arc = new THREE.Line(arcGeo, new THREE.LineDashedMaterial({ color: '#5aa0ff', dashSize: 0.12, gapSize: 0.08, transparent: true, opacity: 0.9, toneMapped: false }));
+    this.arc.frustumCulled = false;
+    this.landing = new THREE.Mesh(
+      new THREE.RingGeometry(0.28, 0.36, 40).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: '#5aa0ff', transparent: true, opacity: 0.85, toneMapped: false, side: THREE.DoubleSide }),
+    );
+    this.arc.visible = this.landing.visible = false;
+    game.scene.add(this.arc, this.landing);
+    this.teleport = null; // while aiming: { x, z } where it would land
+    this.running = false; // L3 pressed in (Movement: Smooth), till the stick lets go
   }
 
   get presenting() {
@@ -186,6 +204,7 @@ export class XRPlay {
     g.renderer.autoClear = false;
     // the bow back in the view's scene, in front of the camera
     this.plaque.mesh.visible = false;
+    this.hideTeleport();
     g.holder.add(g.bow.group);
     g.bow.group.position.set(0, 0, 0);
     g.bow.group.quaternion.identity();
@@ -333,8 +352,17 @@ export class XRPlay {
     for (const p of panels) p.panel.setHover(hovered.get(p) ?? null);
   }
 
+  /** Whether `hand` is the drawing hand, at the string (its press nocks, not a panel's, and closes Options). */
+  atString(hand) {
+    const { draw, bow } = this.roles();
+    if (hand !== draw || !bow || !this.game.bow.group.visible) return false;
+    const at = hand.grip.getWorldPosition(new THREE.Vector3());
+    return at.distanceTo(this.game.bow.nockWorld(new THREE.Vector3())) < NOCK_REACH;
+  }
+
   onPress(hand) {
     wakeSound();
+    if (this.atString(hand)) return;
     const h = hand.hover;
     if (!h?.key) return;
     const { p, key } = h;
@@ -354,6 +382,7 @@ export class XRPlay {
 
   /** A grip pointed at a panel takes it (the View panel: Options with it), to follow that hand. */
   onGrab(hand) {
+    if (this.atString(hand)) return;
     wakeSound();
     const p = hand.hover?.p;
     if (!p || hand.grab || (this.draw.holding && hand === this.draw.hand)) return;
@@ -402,11 +431,17 @@ export class XRPlay {
       const b = h.source?.gamepad?.buttons ?? [];
       const now = b.map((x) => x?.pressed);
       if (now[5] && !h.buttons[5]) this.game.emit('xrMenu');
+      if (now[3] && !h.buttons[3] && h.side === 'left') this.running = true;
       h.buttons = now;
     }
   }
 
-  /** The sticks: the left walks (where the head faces), the right turns in steps; not one pointing at a panel. */
+  /**
+   * The sticks (not one pointing at a panel). The left: Movement: Smooth walks where the head faces
+   * (L3 pressed in: runs, till the stick lets go); Teleport, pushed forward, throws an arc from
+   * that hand, and let go jumps to where it lands (as far as one could walk straight there). The
+   * right turns, about the head: Turning: Smooth steadily, Snap in steps.
+   */
   move(dt) {
     const g = this.game;
     const p = g.player;
@@ -427,21 +462,97 @@ export class XRPlay {
     const yaw = Math.atan2(-dir.x, -dir.z);
     const [mx, my] = stick(left);
     const dead = (v) => (Math.abs(v) < 0.15 ? 0 : v);
-    g.walk({ move: { x: dead(mx), y: -dead(my) }, run: false }, dt, yaw);
+    if (g.settings.movement === 'teleport') {
+      this.running = false;
+      if (!this.teleport && my < -0.6 && Math.abs(mx) < 0.6) this.teleport = { x: p.pos.x, z: p.pos.z };
+      if (this.teleport) {
+        if (!left || left.hover || left.grab) this.hideTeleport();
+        else if (Math.hypot(mx, my) < 0.3) {
+          p.pos.x = this.teleport.x;
+          p.pos.z = this.teleport.z;
+          this.hideTeleport();
+        } else this.aimTeleport(left);
+      }
+    } else {
+      this.hideTeleport();
+      const x = dead(mx);
+      const y = -dead(my);
+      if (!x && !y) this.running = false;
+      g.walk({ move: { x, y }, run: this.running }, dt, yaw);
+    }
     this.rig.position.set(p.pos.x - off.x, p.pos.y, p.pos.z - off.z);
-    // a step's turn, about the head
+    // the turn, about the head
     const [tx] = stick(right);
-    if (Math.abs(tx) > 0.7 && !right.stickTurned) {
-      right.stickTurned = true;
+    let turn = 0;
+    if (g.settings.turning === 'snap') {
+      if (Math.abs(tx) > 0.7 && !right.stickTurned) {
+        right.stickTurned = true;
+        turn = (tx > 0 ? -SNAP_TURN : SNAP_TURN) * DEG;
+      } else if (right && Math.abs(tx) < 0.3) right.stickTurned = false;
+    } else if (Math.abs(tx) > 0.15) {
+      const t = (Math.abs(tx) - 0.15) / 0.85;
+      turn = -Math.sign(tx) * t * t * SMOOTH_TURN * DEG * dt;
+    }
+    if (turn) {
       const before = head.clone();
-      p.yaw += (tx > 0 ? -SNAP_TURN : SNAP_TURN) * DEG;
+      p.yaw += turn;
       this.rig.rotation.y = p.yaw;
       this.rig.updateMatrixWorld(true);
       const after = this.rig.localToWorld(cam.position.clone());
       this.rig.position.x += before.x - after.x;
       this.rig.position.z += before.z - after.z;
-    } else if (right && Math.abs(tx) < 0.3) right.stickTurned = false;
+    }
     this.rig.updateMatrixWorld(true);
+  }
+
+  /** Movement: Teleport: the arc from hand `h`'s ray to the ground, and where one would land (walked straight there, so not through a wall). */
+  aimTeleport(h) {
+    const g = this.game;
+    const p = g.player;
+    const floor = this.rig.position.y;
+    h.ray.updateWorldMatrix(true, false);
+    const from = new THREE.Vector3().setFromMatrixPosition(h.ray.matrixWorld);
+    const v = new THREE.Vector3(0, 0, -1).transformDirection(h.ray.matrixWorld).multiplyScalar(TELEPORT_SPEED);
+    // the flight time to the floor: from + v t - g t²/2 = floor
+    const dy = from.y - floor;
+    const T = (v.y + Math.sqrt(Math.max(0, v.y * v.y + 2 * TELEPORT_GRAVITY * dy))) / TELEPORT_GRAVITY;
+    let end = new THREE.Vector3(from.x + v.x * T, floor, from.z + v.z * T);
+    // no farther than the reach
+    const dx = end.x - p.pos.x;
+    const dz = end.z - p.pos.z;
+    const d = Math.hypot(dx, dz);
+    const scale = d > TELEPORT_REACH ? TELEPORT_REACH / d : 1;
+    // walk there in steps, stopped by what's in the way (walk() pushes out of it), then put back
+    const start = p.pos.clone();
+    const steps = Math.max(1, Math.ceil((d * scale) / 0.2));
+    for (let i = 1; i <= steps; i++) {
+      const x = start.x + (dx * scale * i) / steps;
+      const z = start.z + (dz * scale * i) / steps;
+      p.pos.x = x;
+      p.pos.z = z;
+      g.walk({ move: { x: 0, y: 0 } }, 0);
+      if (Math.hypot(p.pos.x - x, p.pos.z - z) > 0.15) break; // blocked: as far as it goes
+    }
+    this.teleport = { x: p.pos.x, z: p.pos.z };
+    p.pos.copy(start);
+    // the arc's points (cut short where the reach stops it), ending on the ring
+    const tEnd = T * scale;
+    const pos = this.arc.geometry.attributes.position;
+    for (let i = 0; i < TELEPORT_POINTS; i++) {
+      const t = (tEnd * i) / (TELEPORT_POINTS - 1);
+      let y = from.y + v.y * t - (TELEPORT_GRAVITY * t * t) / 2;
+      if (i === TELEPORT_POINTS - 1) y = floor;
+      pos.setXYZ(i, from.x + v.x * t, Math.max(floor, y), from.z + v.z * t);
+    }
+    pos.needsUpdate = true;
+    this.arc.computeLineDistances();
+    this.landing.position.set(this.teleport.x, floor + 0.01, this.teleport.z);
+    this.arc.visible = this.landing.visible = true;
+  }
+
+  hideTeleport() {
+    this.teleport = null;
+    this.arc.visible = this.landing.visible = false;
   }
 
   /** The bow in its hand, pointing as that controller points, or, drawn, from the drawing hand through it; nocking, drawing, loosing. */
@@ -451,6 +562,7 @@ export class XRPlay {
     const { bow: bowHand, draw: drawHand } = this.roles();
     for (const h of this.hands) h.model.visible = h !== bowHand; // (the bow stands for its controller)
     bow.group.visible = Boolean(bowHand);
+    g.pathShot = null;
     if (!bowHand) return;
     const gripPos = bowHand.grip.getWorldPosition(new THREE.Vector3());
     const rayQ = bowHand.ray.getWorldQuaternion(new THREE.Quaternion());
@@ -478,7 +590,15 @@ export class XRPlay {
       // nocking: the drawing hand at the string, its trigger or grip pressed
       const nockAt = bow.nockWorld(new THREE.Vector3());
       const pressed = holding(drawHand);
-      if (pressed && !d.wasPressed && drawPos && drawPos.distanceTo(nockAt) < NOCK_REACH && canShoot && b.nock <= 0 && !drawHand.hover && !drawHand.grab) {
+      const near = drawPos && drawPos.distanceTo(nockAt) < NOCK_REACH && !drawHand.grab;
+      // grabbing the string with Options open (the game paused by it alone): Options closes, and the arrow's nocked as soon as play goes on
+      if (pressed && !d.wasPressed && near && g.pausedBy.has('menu') && g.pausedBy.size === 1) {
+        g.emit('xrMenu');
+        d.resume = true;
+      }
+      if (!pressed) d.resume = false;
+      if (pressed && (!d.wasPressed || d.resume) && near && canShoot && b.nock <= 0) {
+        d.resume = false;
         d.holding = true;
         d.hand = drawHand;
         d.full = false;
@@ -523,6 +643,11 @@ export class XRPlay {
         this.creakStop();
       }
     }
+    // Show Arrow Path: where it would fly, loosed now
+    if (d.holding && drawPos && b.pull > 0) {
+      const dir = rest.clone().sub(drawPos).normalize();
+      g.pathShot = { from: rest.clone().addScaledVector(dir, 0.05), dir, pull: b.pull };
+    } else g.pathShot = null;
     b.raise = d.holding ? 1 : 0; // (drawn: walking slows)
     b.nock = Math.max(0, b.nock - dt);
     b.kick = Math.max(0, b.kick - dt * 6);

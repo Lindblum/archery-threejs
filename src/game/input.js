@@ -195,7 +195,10 @@ export class Input {
       intent.move.x = mx;
       intent.move.y = my;
     }
-    if (pressed[L3]) intent.run = true;
+    // L3 pressed in: run, until the stick comes back to the middle
+    if (down(L3)) this.padRun = true;
+    if (!mx && !my) this.padRun = false;
+    if (this.padRun || pressed[L3]) intent.run = true;
     if (down(R3)) intent.recenter = true;
     // the right stick: a curve, for fine aim near the middle; slower with the bow up
     const curve = (v) => Math.sign(v) * Math.abs(v) ** 1.8;

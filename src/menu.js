@@ -72,6 +72,11 @@ const XR_UNUSED = ['aimSensitivity', 'invertY', 'gyroMode', 'findGyro', 'gyroSen
 /** Accessibility → Handedness: which hand draws (the bow in the other). */
 export const HANDEDNESS = ['right', 'left'];
 const HANDEDNESS_LABELS = { right: 'Right-Handed', left: 'Left-Handed' };
+/** Accessibility → XR Turning (the right stick) and XR Movement (the left stick); only in XR. */
+export const TURNING = ['smooth', 'snap'];
+export const MOVEMENT = ['smooth', 'teleport'];
+const TURNING_LABELS = { smooth: 'Smooth', snap: 'Snap' };
+const MOVEMENT_LABELS = { smooth: 'Smooth', teleport: 'Teleport' };
 
 /** The views this device can show: the windowed ones (3D: SBS not in a headset's browser), and the headset's if WebXR has one (`env.xr`). */
 export function availableViews(env) {
@@ -179,7 +184,7 @@ export function menuItems(state, env) {
   const input = env.input ?? 'mk';
   const controlsOpen = state.groups.includes('controls');
   return [
-    group('game', 'Game', 'target', ['course', 'leaderboard', 'gatherArrows', 'sightPins', 'clearBoard']),
+    group('game', 'Game', 'target', ['course', 'leaderboard', 'gatherArrows', 'clearBoard']),
     {
       ...group('controls', `Controls: ${INPUT_NAMES[input]}`, 'controls', [
         'gamepad',
@@ -196,7 +201,7 @@ export function menuItems(state, env) {
       ]),
     },
     group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'vsync', 'xrResolution']),
-    group('accessibility', 'Accessibility', 'accessibility', ['handedness', 'volume', 'vibration', 'textSize', 'controllerGuide']),
+    group('accessibility', 'Accessibility', 'accessibility', ['handedness', 'turning', 'movement', 'sightPins', 'arrowPath', 'volume', 'vibration', 'textSize', 'controllerGuide']),
   ].map((item) => (item.id === 'controls' ? { ...item, group: { ...item.group, guide: controlsOpen ? controlsGuide(input, controlsFor(state.handedness)) : null } } : item));
 }
 
@@ -433,6 +438,26 @@ function settingsById(state, env) {
       title: 'Which hand draws the string: the bow is in the other (in XR, and on the screen)',
     },
     {
+      id: 'turning',
+      label: `XR Turning: ${TURNING_LABELS[state.turning] ?? TURNING_LABELS.smooth}`,
+      icon: state.turning === 'snap' ? 'turnSnap' : 'turnSmooth',
+      disabled: !env.inXR,
+      title: !env.inXR ? 'Only in XR' : "The right stick's turn: Smooth (steadily, faster the farther it's pushed) or Snap (30° a push, easier on the stomach)",
+    },
+    {
+      id: 'movement',
+      label: `XR Movement: ${MOVEMENT_LABELS[state.movement] ?? MOVEMENT_LABELS.smooth}`,
+      icon: state.movement === 'teleport' ? 'moveTeleport' : 'moveSmooth',
+      disabled: !env.inXR,
+      title: !env.inXR ? 'Only in XR' : "The left stick: Smooth (walk where you face; L3: run) or Teleport (push it forward, aim the arc with that hand, let go to jump there)",
+    },
+    {
+      id: 'arrowPath',
+      label: `Show Arrow Path: ${onOff(state.arrowPath)}`,
+      icon: state.arrowPath ? 'arrowPathOn' : 'arrowPathOff',
+      title: 'While the bow is drawn, a dashed curve where the arrow would fly if loosed now (to what it would hit)',
+    },
+    {
       id: 'volume',
       label: `Volume: ${state.volume > 0 ? percent(state.volume) : 'Off'}`,
       icon: state.volume > 0 ? 'soundOn' : 'soundOff',
@@ -483,7 +508,7 @@ function labelSets(env) {
               groups: [], dropdowns: [], sightPins: flag, clearArmed: flag, gamepad: flag ? 'Wireless Controller Pro' : 'auto', aimSensitivity: AIM_SENSITIVITY.max,
               invertY: flag, gyroMode, gyroSensitivity: GYRO_SENSITIVITY.max, camera: flag ? 'x' : '', eyeMode, eyeSensitivity: EYE_SENSITIVITY.max, eyeSmoothing: EYE_SMOOTHING.max, view,
               stereoDepth: STEREO_DEPTH.max, stereoConvergence: STEREO_CONVERGENCE.max, background, skybox: flag ? 'day' : 'stars', solidColor: '#ffffff', vsync: flag, xrResolution: 1, volume: 1, vibration: VIBRATION.max,
-              textSize: TEXT_SIZE.max, controllerGuide: flag, handedness: flag ? 'left' : 'right',
+              textSize: TEXT_SIZE.max, controllerGuide: flag, handedness: flag ? 'left' : 'right', turning: flag ? 'snap' : 'smooth', arrowPath: flag, movement: flag ? 'teleport' : 'smooth',
             };
             for (const e of [env, { ...longEnv, inRound: flag }])
               for (const item of Object.values(settingsById(state, e))) {

@@ -20,7 +20,7 @@ npm run preview    # the build, on http://localhost:5278
 
 | | Mouse / Keyboard | Gamepad |
 |---|---|---|
-| Walk (run) | W A S D (Shift) | Left stick (L3 held) |
+| Walk (run) | W A S D (Shift) | Left stick (L3 pressed in, till it lets go) |
 | Aim | Mouse (click the view first) | Right stick |
 | Draw, pull, loose | Hold left button, let go | Hold L2, hold R2, let go of R2 |
 | Let the bow down | Right button | Let go of L2 first |
@@ -28,7 +28,9 @@ npm run preview    # the build, on http://localhost:5278
 | After a round: again / practice / leaderboard | Space / P / — | A / X / B |
 
 Full draw takes just over a second: the reticle's ring turns green and the arrow flies at 82 m/s.
-Held past about 3.5 s, the aim wanders. **Sight Pins** (Options → Game) mark where to hold for 10–50 m.
+Held past about 3.5 s, the aim wanders. **Sight Pins** (Options → Accessibility) mark where to hold for 10–50 m.
+Accessibility → **Show Arrow Path** draws, while the bow is drawn, a dashed curve where the arrow would
+fly if loosed now (without its random spread), to the first thing it would hit.
 
 ## XR
 
@@ -37,6 +39,9 @@ or Options → Display → View Mode → **XR: HMD Stereo**. The bow is in your 
 string and hold its trigger or grip to nock an arrow, draw back (about 55 cm past the string's rest is
 full draw), and let go to loose; the bow points from your drawing hand through its grip. Accessibility →
 **Handedness: Left-Handed** swaps the hands (and mirrors the bow on the screen too).
+The left stick walks where you face (pressed in: run); **XR Movement: Teleport** makes it throw an arc
+instead (push forward, aim with the hand, let go to jump there). The right stick turns: **XR Turning:
+Smooth** (the default) or **Snap** (30° a push).
 
 The left stick walks where you face, the right turns in 30° steps. B or Y opens Options, standing before
 you, with the monitor button beneath it to leave XR; point and pull the trigger to press, the stick to

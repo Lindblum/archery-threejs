@@ -79,9 +79,12 @@ const DEFAULTS = {
   vsync: true,
   controllerGuide: false,
   handedness: 'right',
+  turning: 'smooth',
+  movement: 'smooth',
+  arrowPath: false,
   ...Object.fromEntries(Object.entries(SLIDERS).map(([k, spec]) => [k, spec.default])),
 };
-const TOGGLES = ['sightPins', 'invertY', 'vsync'];
+const TOGGLES = ['sightPins', 'invertY', 'vsync', 'arrowPath'];
 const DROPDOWNS = { game: ['course'], controls: ['gamepad', 'gyroMode', 'camera', 'eyeMode'], display: ['view', 'background', 'skybox'] };
 const GROUPS = ['game', 'controls', 'display', 'accessibility'];
 
@@ -237,6 +240,9 @@ export default function App() {
       vibration: settings.vibration,
       gamepad: settings.gamepad,
       handedness: settings.handedness,
+      turning: settings.turning,
+      movement: settings.movement,
+      arrowPath: settings.arrowPath,
       xrResolution: settings.xrResolution,
     });
   }, [settings, gyro, calibrations, inXR]);
@@ -479,6 +485,12 @@ export default function App() {
     switch (id) {
       case 'handedness':
         set({ handedness: settings.handedness === 'left' ? 'right' : 'left' });
+        break;
+      case 'turning':
+        set({ turning: settings.turning === 'snap' ? 'smooth' : 'snap' });
+        break;
+      case 'movement':
+        set({ movement: settings.movement === 'teleport' ? 'smooth' : 'teleport' });
         break;
       case 'leaderboard':
         setOpen(false);
