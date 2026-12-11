@@ -254,8 +254,11 @@ function alleyWalls() {
   for (const bay of BAYS) {
     const outer = bay.side * (3 + BAY_DEPTH);
     walls.push(stone(outer + bay.side * 0.5, bay.z - BAY_LEN / 2, 1, BAY_LEN + 2));
-    walls.push(stone(bay.side * (3 + BAY_DEPTH / 2), bay.z + 0.5, BAY_DEPTH + 1, 1));
-    walls.push(stone(bay.side * (3 + BAY_DEPTH / 2), bay.z - BAY_LEN - 0.5, BAY_DEPTH + 1, 1));
+    // its ends, from the lane's wall to the outer one, meeting them rather than running into them
+    // (overlapping walls share faces, which flicker)
+    const endX = bay.side * (4 + (BAY_DEPTH - 1) / 2);
+    walls.push(stone(endX, bay.z + 0.5, BAY_DEPTH - 1, 1));
+    walls.push(stone(endX, bay.z - BAY_LEN - 0.5, BAY_DEPTH - 1, 1));
   }
   return walls;
 }

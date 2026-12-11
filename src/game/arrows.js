@@ -9,6 +9,30 @@ import { BOSS_RADIUS, FACE_HEIGHT } from './course.js';
 
 export const GRAVITY = 9.81;
 const SINK = 0.12; // m an arrow's tip goes in
+const STAND_REACH = 0.045; // m from a stand's rod's middle an arrow strikes it (half its width, and the shaft's)
+
+/**
+ * Where along a → b (0..1) it passes within `reach` of the rod c → d, or null: the closest
+ * approach of the two segments (near enough, for a rod as thin as a stand's leg).
+ */
+function rodHit(a0, a1, c0, c1, reach) {
+  const u = a1.clone().sub(a0);
+  const v = c1.clone().sub(c0);
+  const w = a0.clone().sub(c0);
+  const A = u.dot(u);
+  const B = u.dot(v);
+  const C = v.dot(v);
+  const D = u.dot(w);
+  const E = v.dot(w);
+  const den = A * C - B * B;
+  let t = den > 1e-9 ? (B * E - C * D) / den : 0;
+  t = Math.min(1, Math.max(0, t));
+  let k = C > 1e-9 ? (B * t + E) / C : 0;
+  k = Math.min(1, Math.max(0, k));
+  t = A > 1e-9 ? Math.min(1, Math.max(0, (B * k - D) / A)) : 0;
+  const gap = a0.clone().addScaledVector(u, t).sub(c0.clone().addScaledVector(v, k)).length();
+  return gap <= reach ? t : null;
+}
 
 const FORWARD = new THREE.Vector3(0, 0, -1);
 const a = new THREE.Vector3();
@@ -88,6 +112,26 @@ export class Arrows {
         const y = l0.y + (l1.y - l0.y) * t - FACE_HEIGHT;
         const r = Math.hypot(x, y);
         if (r <= BOSS_RADIUS) take({ t, kind: 'face', target, r });
+      }
+      // the boss's round side (struck from an angle, or coming down on its top)
+      const half = (target.bossDepth ?? 0.38) / 2;
+      const ox = l0.x;
+      const oy = l0.y - FACE_HEIGHT;
+      const dx = l1.x - l0.x;
+      const dy = l1.y - l0.y;
+      const qa = dx * dx + dy * dy;
+      const qb = 2 * (ox * dx + oy * dy);
+      const qc = ox * ox + oy * oy - BOSS_RADIUS * BOSS_RADIUS;
+      const disc = qb * qb - 4 * qa * qc;
+      if (qa > 1e-9 && qc > 0 && disc >= 0) {
+        const t = (-qb - Math.sqrt(disc)) / (2 * qa);
+        const zt = l0.z + (l1.z - l0.z) * t;
+        if (t >= 0 && t <= 1 && Math.abs(zt) <= half) take({ t, kind: 'boss', target, r: BOSS_RADIUS });
+      }
+      // the stand: its legs and strut, as rods
+      for (const [s0, s1] of target.stand ?? []) {
+        const t = rodHit(l0, l1, s0, s1, STAND_REACH);
+        if (t !== null) take({ t, kind: 'wood' });
       }
     }
     // the trees: a trunk, then a cone of branches, as upright cylinders

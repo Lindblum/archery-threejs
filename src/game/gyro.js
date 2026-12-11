@@ -21,8 +21,13 @@ const SWITCH = { 0x2009: 'Switch Pro', 0x2006: 'Joy-Con (L)', 0x2007: 'Joy-Con (
 const SONY_PER_DPS = 16.4;
 const NINTENDO_PER_DPS = 14.3;
 
-const STILL_DPS = 2.5; // slower than this, the controller may be resting...
-const STILL_SECONDS = 0.6; // ...and after this long, the bias is learned from it
+// The bias: learned whenever the raw rates have held steady (resting, or held still in the hand)
+// for a while, judged by how little they vary, not by how near the bias they are, so a bias
+// learned wrongly (say, from a first report taken mid-turn) can't lock itself in.
+const STILL_SECONDS = 0.6; // the window...
+const STILL_RANGE = 3; // ...over which each axis varies by less than this (°/s)...
+const BIAS_MAX = 6; // ...about a mean no larger than this (a real bias is a few °/s; more is a slow turn)
+const BIAS_SETTLE = 1.5; // s: how quickly a learned bias moves to a new steady reading
 
 let device = null;
 let kind = null; // 'ds4' | 'ds5' | 'switch'
@@ -30,7 +35,8 @@ let name = null;
 let seen = false; // a report with motion in it has come
 const acc = { yaw: 0, pitch: 0 };
 const bias = { yaw: 0, pitch: 0, n: 0 };
-let still = 0;
+let recent = []; // recent raw readings: { t, yaw, pitch }
+let clock = 0;
 let lastReport = 0;
 const listeners = new Set();
 
@@ -118,7 +124,7 @@ async function attach(d) {
   device = d;
   kind = k;
   seen = false;
-  bias.n = 0;
+  resetBias();
   const generic = k === 'ds4' && !(d.vendorId === SONY && DS4.includes(d.productId));
   name = generic ? (d.productName?.trim() && !/^wireless controller$/i.test(d.productName.trim()) ? d.productName.trim() : 'PS4-Style Controller') : k === 'ds4' ? 'DualShock 4' : k === 'ds5' ? (d.productId === 0x0df2 ? 'DualSense Edge' : 'DualSense') : SWITCH[d.productId];
   d.addEventListener('inputreport', onReport);
@@ -190,18 +196,38 @@ function onReport(e) {
   addRates(r, dt);
 }
 
+function resetBias() {
+  bias.yaw = bias.pitch = 0;
+  bias.n = 0;
+  recent = [];
+}
+
 function addRates(r, dt) {
-  // the bias: learned (a running mean) while the controller seems to rest
+  // the bias: when the last STILL_SECONDS have held steady, toward their mean (at once the first time)
+  clock += dt;
+  recent.push({ t: clock, yaw: r.yaw, pitch: r.pitch });
+  while (recent.length && recent[0].t < clock - STILL_SECONDS) recent.shift();
+  if (recent.length > 8 && recent[recent.length - 1].t - recent[0].t > STILL_SECONDS * 0.8) {
+    let y0 = Infinity, y1 = -Infinity, p0 = Infinity, p1 = -Infinity, ys = 0, ps = 0;
+    for (const w of recent) {
+      y0 = Math.min(y0, w.yaw);
+      y1 = Math.max(y1, w.yaw);
+      p0 = Math.min(p0, w.pitch);
+      p1 = Math.max(p1, w.pitch);
+      ys += w.yaw;
+      ps += w.pitch;
+    }
+    const my = ys / recent.length;
+    const mp = ps / recent.length;
+    if (y1 - y0 < STILL_RANGE && p1 - p0 < STILL_RANGE && Math.abs(my) < BIAS_MAX && Math.abs(mp) < BIAS_MAX) {
+      const k = bias.n === 0 ? 1 : Math.min(1, dt / BIAS_SETTLE);
+      bias.yaw += (my - bias.yaw) * k;
+      bias.pitch += (mp - bias.pitch) * k;
+      bias.n = 1;
+    }
+  }
   const yaw = r.yaw - bias.yaw;
   const pitch = r.pitch - bias.pitch;
-  if (Math.hypot(yaw, pitch) < STILL_DPS || bias.n === 0) {
-    still += dt;
-    if (still > STILL_SECONDS || bias.n === 0) {
-      bias.n = Math.min(bias.n + 1, 200);
-      bias.yaw += (r.yaw - bias.yaw) / bias.n;
-      bias.pitch += (r.pitch - bias.pitch) / bias.n;
-    }
-  } else still = 0;
   // (a sliver of a tremble is ignored, so the aim holds still on a resting pad)
   const live = (v) => (Math.abs(v) < 0.6 ? 0 : v);
   acc.yaw += live(yaw) * dt;

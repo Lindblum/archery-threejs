@@ -40,23 +40,168 @@ function grassTexture(repeat, base = '#4f7d33') {
   if (!grassCache.has(key)) grassCache.set(key, makeGrass(repeat, base));
   return grassCache.get(key);
 }
+/** Draws `fn(dx, dy)` at each wrap-around offset, so what's drawn across an edge comes back on the other side (a seamless tile). */
+function wrapped(s, fn) {
+  for (const dx of [-s, 0, s]) for (const dy of [-s, 0, s]) fn(dx, dy);
+}
+
+/** `hex` lightened (k > 0) or darkened (k < 0), as an rgba string with alpha `a`. */
+function shade(hex, k, a = 1) {
+  const c = new THREE.Color(hex);
+  const t = k > 0 ? 1 : 0;
+  const m = Math.abs(k);
+  const v = (x) => Math.round(255 * (x + (t - x) * m));
+  return `rgba(${v(c.r)}, ${v(c.g)}, ${v(c.b)}, ${a})`;
+}
+
 function makeGrass(repeat, base) {
-  return canvasTexture(
-    256,
+  const tex = canvasTexture(
+    512,
     (g, s) => {
+      const rnd = seeded(7);
       g.fillStyle = base;
       g.fillRect(0, 0, s, s);
-      const rnd = seeded(7);
-      for (let i = 0; i < 2600; i++) {
-        const light = rnd() < 0.5;
-        g.fillStyle = light ? `rgba(150, 190, 90, ${0.12 + rnd() * 0.2})` : `rgba(20, 50, 15, ${0.1 + rnd() * 0.2})`;
+      // patches: soft lighter and darker tones, a few yellowed, a little bare earth
+      for (let i = 0; i < 60; i++) {
         const x = rnd() * s;
         const y = rnd() * s;
-        g.fillRect(x, y, 1 + rnd() * 1.5, 2 + rnd() * 4);
+        const r = 20 + rnd() * 70;
+        const kind = rnd();
+        const colour = kind < 0.4 ? shade(base, 0.18, 0.22) : kind < 0.8 ? shade(base, -0.25, 0.22) : kind < 0.95 ? 'rgba(170, 160, 80, 0.16)' : 'rgba(110, 85, 55, 0.22)';
+        wrapped(s, (dx, dy) => {
+          const grad = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+          grad.addColorStop(0, colour);
+          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          g.fillStyle = grad;
+          g.fillRect(x + dx - r, y + dy - r, r * 2, r * 2);
+        });
+      }
+      // blades: thin tapering strokes leaning every way, dark ones underneath, light tips over
+      g.lineCap = 'round';
+      for (const layer of [-0.45, -0.2, 0.15, 0.35]) {
+        const count = layer < 0 ? 4200 : 2600;
+        for (let i = 0; i < count; i++) {
+          const x = rnd() * s;
+          const y = rnd() * s;
+          const len = 4 + rnd() * 9;
+          const ang = -Math.PI / 2 + (rnd() - 0.5) * 1.6;
+          const bend = (rnd() - 0.5) * 4;
+          const ex = Math.cos(ang) * len;
+          const ey = Math.sin(ang) * len;
+          g.strokeStyle = shade(base, layer + (rnd() - 0.5) * 0.15, 0.35 + rnd() * 0.4);
+          g.lineWidth = 0.7 + rnd() * 1.1;
+          wrapped(s, (dx, dy) => {
+            if (x + dx < -16 || x + dx > s + 16 || y + dy < -16 || y + dy > s + 16) return;
+            g.beginPath();
+            g.moveTo(x + dx, y + dy);
+            g.quadraticCurveTo(x + dx + ex * 0.5 + bend, y + dy + ey * 0.5, x + dx + ex, y + dy + ey);
+            g.stroke();
+          });
+        }
+      }
+      // clover and the odd daisy
+      for (let i = 0; i < 70; i++) {
+        const x = rnd() * s;
+        const y = rnd() * s;
+        const daisy = rnd() < 0.25;
+        wrapped(s, (dx, dy) => {
+          if (x + dx < -6 || x + dx > s + 6 || y + dy < -6 || y + dy > s + 6) return;
+          if (daisy) {
+            g.fillStyle = 'rgba(245, 245, 235, 0.85)';
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2;
+              g.beginPath();
+              g.arc(x + dx + Math.cos(a) * 1.6, y + dy + Math.sin(a) * 1.6, 1.1, 0, Math.PI * 2);
+              g.fill();
+            }
+            g.fillStyle = 'rgba(240, 200, 60, 0.95)';
+            g.beginPath();
+            g.arc(x + dx, y + dy, 0.9, 0, Math.PI * 2);
+            g.fill();
+          } else {
+            g.fillStyle = shade(base, 0.08, 0.7);
+            for (let k = 0; k < 3; k++) {
+              const a = (k / 3) * Math.PI * 2 + 0.4;
+              g.beginPath();
+              g.arc(x + dx + Math.cos(a) * 1.8, y + dy + Math.sin(a) * 1.8, 1.6, 0, Math.PI * 2);
+              g.fill();
+            }
+          }
+        });
       }
     },
     repeat,
   );
+  return tex;
+}
+
+/** Bark (the trunks): dark furrows running up a brown, with a little moss, wrapping round. */
+function barkTexture() {
+  return canvasTexture(256, (g, s) => {
+    const rnd = seeded(23);
+    g.fillStyle = '#5a4128';
+    g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 260; i++) {
+      const x = rnd() * s;
+      const w = 1 + rnd() * 4;
+      const dark = rnd() < 0.6;
+      g.strokeStyle = dark ? `rgba(25, 15, 8, ${0.3 + rnd() * 0.4})` : `rgba(140, 110, 75, ${0.15 + rnd() * 0.25})`;
+      g.lineWidth = w;
+      const pts = [[x, rnd() * s]];
+      const len = 30 + rnd() * 120;
+      for (let k = 0; k < len; k += 8) {
+        const [lx, ly] = pts[pts.length - 1];
+        pts.push([lx + (rnd() - 0.5) * 3, ly + 8]);
+      }
+      wrapped(s, (dx, dy) => {
+        g.beginPath();
+        g.moveTo(pts[0][0] + dx, pts[0][1] + dy);
+        for (const [px, py] of pts.slice(1)) g.lineTo(px + dx, py + dy);
+        g.stroke();
+      });
+    }
+    for (let i = 0; i < 40; i++) {
+      g.fillStyle = `rgba(80, 110, 50, ${0.15 + rnd() * 0.2})`;
+      g.fillRect(rnd() * s, rnd() * s, 2 + rnd() * 6, 2 + rnd() * 10);
+    }
+  }, [1, 1]);
+}
+
+/** A conifer's crown (the cones): tiers of drooping boughs, needles bristling, light above and shadow beneath each. Pale, to be tinted per tree. */
+function needleTexture() {
+  return canvasTexture(512, (g, s) => {
+    const rnd = seeded(41);
+    g.fillStyle = '#3d6a38';
+    g.fillRect(0, 0, s, s);
+    const tiers = 9;
+    for (let t = 0; t < tiers; t++) {
+      const y0 = (t / tiers) * s;
+      const h = s / tiers;
+      // a bough's shadow under it
+      const grad = g.createLinearGradient(0, y0, 0, y0 + h);
+      grad.addColorStop(0, 'rgba(120, 170, 100, 0.35)');
+      grad.addColorStop(0.7, 'rgba(0, 0, 0, 0)');
+      grad.addColorStop(1, 'rgba(10, 25, 10, 0.55)');
+      g.fillStyle = grad;
+      g.fillRect(0, y0, s, h);
+      // the needles: short strokes fanning down and out from each bough
+      for (let i = 0; i < 900; i++) {
+        const x = rnd() * s;
+        const y = y0 + rnd() * h * 0.8;
+        const ang = Math.PI / 2 + (rnd() - 0.5) * 1.8;
+        const len = 3 + rnd() * 7;
+        const light = rnd();
+        g.strokeStyle = light < 0.3 ? `rgba(150, 200, 120, ${0.3 + rnd() * 0.3})` : light < 0.75 ? `rgba(60, 105, 55, ${0.4 + rnd() * 0.3})` : `rgba(15, 35, 15, ${0.35 + rnd() * 0.3})`;
+        g.lineWidth = 0.8 + rnd() * 0.8;
+        wrapped(s, (dx) => {
+          g.beginPath();
+          g.moveTo(x + dx, y);
+          g.lineTo(x + dx + Math.cos(ang) * len, y + Math.sin(ang) * len);
+          g.stroke();
+        });
+      }
+    }
+  }, [3, 1]);
 }
 
 /** A target face: the ten rings in their colours, with the lines between them and the X. */
@@ -94,26 +239,144 @@ export function faceTexture() {
 /** Straw: a yellow with darker strands. */
 function strawTexture() {
   return canvasTexture(
-    256,
+    512,
     (g, s) => {
-      g.fillStyle = '#cdb46a';
-      g.fillRect(0, 0, s, s);
       const rnd = seeded(3);
-      for (let i = 0; i < 900; i++) {
-        g.strokeStyle = rnd() < 0.5 ? 'rgba(120, 90, 30, 0.35)' : 'rgba(250, 230, 160, 0.4)';
-        g.lineWidth = 1 + rnd();
-        const x = rnd() * s;
+      g.fillStyle = '#c9ae62';
+      g.fillRect(0, 0, s, s);
+      // the bale's bands (the strands lie mostly one way), and the odd shadowy hollow
+      for (let i = 0; i < 26; i++) {
         const y = rnd() * s;
-        const a = rnd() * Math.PI;
-        g.beginPath();
-        g.moveTo(x, y);
-        g.lineTo(x + Math.cos(a) * 18, y + Math.sin(a) * 18);
-        g.stroke();
+        const h = 6 + rnd() * 24;
+        g.fillStyle = rnd() < 0.5 ? 'rgba(255, 235, 170, 0.12)' : 'rgba(110, 80, 30, 0.12)';
+        wrapped(s, (dx, dy) => g.fillRect(0, y + dy, s, h));
+      }
+      g.lineCap = 'round';
+      for (const [n, colour, w] of [
+        [2600, () => `rgba(105, 75, 25, ${0.25 + rnd() * 0.3})`, 1.2],
+        [3200, () => `rgba(215, 185, 105, ${0.35 + rnd() * 0.35})`, 1.1],
+        [1800, () => `rgba(250, 232, 165, ${0.35 + rnd() * 0.4})`, 0.9],
+      ]) {
+        for (let i = 0; i < n; i++) {
+          const x = rnd() * s;
+          const y = rnd() * s;
+          const a = (rnd() - 0.5) * 0.9 + (rnd() < 0.15 ? Math.PI / 2 : 0);
+          const len = 8 + rnd() * 26;
+          const ex = Math.cos(a) * len;
+          const ey = Math.sin(a) * len;
+          const bend = (rnd() - 0.5) * 5;
+          g.strokeStyle = colour();
+          g.lineWidth = w * (0.6 + rnd() * 0.8);
+          wrapped(s, (dx, dy) => {
+            if (x + dx < -40 || x + dx > s + 40 || y + dy < -40 || y + dy > s + 40) return;
+            g.beginPath();
+            g.moveTo(x + dx, y + dy);
+            g.quadraticCurveTo(x + dx + ex / 2, y + dy + ey / 2 + bend, x + dx + ex, y + dy + ey);
+            g.stroke();
+          });
+        }
       }
     },
     [2, 1],
   );
 }
+
+/** Wood (the stands, posts, the tower): long grain running along the piece, knots here and there, in `base`'s colour. */
+function woodTexture(base, seed) {
+  return canvasTexture(256, (g, s) => {
+    const rnd = seeded(seed);
+    g.fillStyle = base;
+    g.fillRect(0, 0, s, s);
+    // the planks' grain: wavering lines running up (boxes stretch their faces, so up is along the piece)
+    for (let i = 0; i < 160; i++) {
+      let x = rnd() * s;
+      const k = (rnd() - 0.5) * 0.5;
+      g.strokeStyle = shade(base, k, 0.25 + rnd() * 0.35);
+      g.lineWidth = 0.6 + rnd() * 2.2;
+      const phase = rnd() * 6;
+      const amp = 0.5 + rnd() * 2;
+      wrapped(s, (dx) => {
+        g.beginPath();
+        for (let y = -4; y <= s + 4; y += 4) {
+          const px = x + dx + Math.sin(y / 30 + phase) * amp;
+          if (y < 0) g.moveTo(px, y);
+          else g.lineTo(px, y);
+        }
+        g.stroke();
+      });
+    }
+    // knots: dark ovals with the grain's rings round them
+    for (let i = 0; i < 5; i++) {
+      const x = rnd() * s;
+      const y = rnd() * s;
+      for (let r = 7; r > 0; r -= 1.5) {
+        g.strokeStyle = shade(base, -0.2 - (7 - r) * 0.05, 0.5);
+        g.lineWidth = 1;
+        wrapped(s, (dx, dy) => {
+          g.beginPath();
+          g.ellipse(x + dx, y + dy, r * 0.6, r * 1.6, 0, 0, Math.PI * 2);
+          g.stroke();
+        });
+      }
+    }
+  });
+}
+
+/** Ground cover (gravel, flagstones): `base` with `n` stones or pebbles of size `size` (px), seamless. */
+function stonesTexture(base, seed, n, size, flags = false) {
+  return (repeat) =>
+    canvasTexture(
+      512,
+      (g, s) => {
+        const rnd = seeded(seed);
+        g.fillStyle = base;
+        g.fillRect(0, 0, s, s);
+        if (flags) {
+          // flagstones: rows of slabs, joints darkened, each slab its own tone, worn speckles
+          const rows = 6;
+          const rh = s / rows;
+          for (let r = 0; r < rows; r++) {
+            let x = rnd() * rh;
+            const start = x;
+            while (x < start + s) {
+              const w = rh * (0.8 + rnd() * 0.9);
+              const ww = Math.min(w, start + s - x);
+              g.fillStyle = shade(base, (rnd() - 0.5) * 0.25);
+              wrapped(s, (dx) => {
+                g.fillRect(x + dx + 2, r * rh + 2, ww - 4, rh - 4);
+              });
+              x += w;
+            }
+          }
+        }
+        for (let i = 0; i < n; i++) {
+          const x = rnd() * s;
+          const y = rnd() * s;
+          const r = size * (0.4 + rnd() * 0.8);
+          const rot = rnd() * Math.PI;
+          const tone = (rnd() - 0.5) * 0.5;
+          wrapped(s, (dx, dy) => {
+            if (x + dx < -r || x + dx > s + r || y + dy < -r || y + dy > s + r) return;
+            g.fillStyle = 'rgba(0, 0, 0, 0.25)';
+            g.beginPath();
+            g.ellipse(x + dx + r * 0.2, y + dy + r * 0.25, r, r * 0.7, rot, 0, Math.PI * 2);
+            g.fill();
+            g.fillStyle = shade(base, tone, 0.9);
+            g.beginPath();
+            g.ellipse(x + dx, y + dy, r, r * 0.7, rot, 0, Math.PI * 2);
+            g.fill();
+            g.fillStyle = 'rgba(255, 255, 255, 0.12)';
+            g.beginPath();
+            g.ellipse(x + dx - r * 0.25, y + dy - r * 0.2, r * 0.45, r * 0.3, rot, 0, Math.PI * 2);
+            g.fill();
+          });
+        }
+      },
+      repeat,
+    );
+}
+const gravelTexture = stonesTexture('#b3a487', 13, 2600, 3.2);
+const flagTexture = stonesTexture('#8a8272', 17, 900, 1.6, true);
 
 /** A sign's text on a board ("30 m"). */
 function signTexture(text) {
@@ -175,8 +438,8 @@ function makeSky() {
   return sky;
 }
 
-const wood = new THREE.MeshStandardMaterial({ color: '#7a5634', roughness: 0.85 });
-const darkWood = new THREE.MeshStandardMaterial({ color: '#4f3720', roughness: 0.9 });
+const wood = new THREE.MeshStandardMaterial({ map: woodTexture('#7a5634', 31), roughness: 0.85 });
+const darkWood = new THREE.MeshStandardMaterial({ map: woodTexture('#4f3720', 37), roughness: 0.9 });
 
 /**
  * One target, its face toward `def.face` (the course's start unless given): a group at its foot, with the face (a
@@ -205,12 +468,15 @@ function makeTarget(def, index, faceTex, strawTex, start) {
   group.add(face);
   // the stand: two legs in front, one strut behind
   const leg = new THREE.BoxGeometry(0.07, 2.1, 0.07);
+  const stand = []; // (each part's ends, in the target's frame: what an arrow can strike)
   for (const side of [-1, 1]) {
     const l = new THREE.Mesh(leg, wood);
     l.position.set(side * 0.55, 1.0, 0.05);
     l.rotation.z = side * 0.08;
     l.castShadow = true;
     group.add(l);
+    const along = new THREE.Vector3(0, 1.05, 0).applyEuler(l.rotation);
+    stand.push([l.position.clone().sub(along), l.position.clone().add(along)]);
   }
   // (from the ground behind, up to the boss's back above its middle)
   const foot = new THREE.Vector2(-1.0, 0); // (z, y)
@@ -218,6 +484,7 @@ function makeTarget(def, index, faceTex, strawTex, start) {
   const strut = new THREE.Mesh(new THREE.BoxGeometry(0.07, foot.distanceTo(top), 0.07), wood);
   strut.position.set(0, (foot.y + top.y) / 2, (foot.x + top.x) / 2);
   strut.rotation.x = Math.atan2(top.x - foot.x, top.y - foot.y);
+  stand.push([new THREE.Vector3(0, foot.y, foot.x), new THREE.Vector3(0, top.y, top.x)]);
   strut.castShadow = true;
   group.add(strut);
   // a raised target: its scaffold, from the ground to its foot
@@ -258,6 +525,8 @@ function makeTarget(def, index, faceTex, strawTex, start) {
     group,
     base: new THREE.Vector3(x, y, z),
     faceZ: FACE_Z,
+    bossDepth: 0.38,
+    stand,
     faceMat,
     flag,
     hit: false,
@@ -331,38 +600,91 @@ function dispose(group) {
 
 /** Hedge, stone and wood: the walls' looks. */
 function wallMaterials() {
+  // hedge: layered leaves, shadowed deep within and lit at the surface
   const hedge = canvasTexture(
-    128,
+    256,
     (g, s) => {
-      g.fillStyle = '#2f5a27';
-      g.fillRect(0, 0, s, s);
       const rnd = seeded(11);
-      for (let i = 0; i < 1400; i++) {
-        g.fillStyle = rnd() < 0.5 ? `rgba(110, 160, 70, ${0.2 + rnd() * 0.3})` : `rgba(10, 30, 10, ${0.2 + rnd() * 0.3})`;
+      g.fillStyle = '#1f3d1a';
+      g.fillRect(0, 0, s, s);
+      for (const [n, light] of [[1600, -0.35], [1600, -0.1], [1300, 0.15], [700, 0.4]]) {
+        for (let i = 0; i < n; i++) {
+          const x = rnd() * s;
+          const y = rnd() * s;
+          const r = 2 + rnd() * 2.6;
+          const rot = rnd() * Math.PI;
+          g.fillStyle = shade('#3f7030', light + (rnd() - 0.5) * 0.15, 0.85);
+          wrapped(s, (dx, dy) => {
+            if (x + dx < -8 || x + dx > s + 8 || y + dy < -8 || y + dy > s + 8) return;
+            g.beginPath();
+            g.ellipse(x + dx, y + dy, r, r * 0.5, rot, 0, Math.PI * 2);
+            g.fill();
+          });
+        }
+      }
+      // a few twigs showing through
+      for (let i = 0; i < 40; i++) {
+        g.strokeStyle = 'rgba(70, 50, 30, 0.5)';
+        g.lineWidth = 1;
+        const x = rnd() * s;
+        const y = rnd() * s;
         g.beginPath();
-        g.arc(rnd() * s, rnd() * s, 1 + rnd() * 2.5, 0, Math.PI * 2);
-        g.fill();
+        g.moveTo(x, y);
+        g.lineTo(x + (rnd() - 0.5) * 14, y + (rnd() - 0.5) * 14);
+        g.stroke();
       }
     },
     [1, 1],
   );
+  // brick: courses in running bond, each brick its own red-brown, mortar recessed and shadowed below
   const stone = canvasTexture(
-    256,
+    512,
     (g, s) => {
-      g.fillStyle = '#8d877c';
-      g.fillRect(0, 0, s, s);
       const rnd = seeded(5);
-      const rows = 8;
+      g.fillStyle = '#9a9286';
+      g.fillRect(0, 0, s, s);
+      for (let i = 0; i < 4000; i++) {
+        g.fillStyle = rnd() < 0.5 ? 'rgba(60, 55, 50, 0.25)' : 'rgba(220, 215, 205, 0.25)';
+        g.fillRect(rnd() * s, rnd() * s, 1, 1);
+      }
+      const rows = 32; // (2.4 m a tile: courses of 7.5 cm)
       const rh = s / rows;
+      const bw = rh * 3; // (a brick three courses long)
       for (let r = 0; r < rows; r++) {
-        let x = r % 2 ? -rh : 0;
-        while (x < s) {
-          const w = rh * (1.4 + rnd());
-          const shade = 120 + Math.floor(rnd() * 50);
-          g.fillStyle = `rgb(${shade}, ${shade - 6}, ${shade - 16})`;
-          g.fillRect(x + 2, r * rh + 2, w - 4, rh - 4);
-          x += w;
+        const off = r % 2 ? bw / 2 : 0;
+        for (let x = -off; x < s; x += bw) {
+          const k = (rnd() - 0.5) * 0.35;
+          const hue = rnd();
+          const baseCol = hue < 0.1 ? '#6e4a3a' : hue < 0.2 ? '#a5654a' : '#8c4a36';
+          const y = r * rh;
+          wrapped(s, (dx) => {
+            const bx = x + dx;
+            if (bx > s || bx + bw < 0) return;
+            g.fillStyle = shade(baseCol, k);
+            g.fillRect(bx + 1.5, y + 1.5, bw - 3, rh - 3);
+            // the brick's own speckle and wear, lit along its top, shadowed along its bottom
+            g.fillStyle = 'rgba(255, 220, 190, 0.12)';
+            g.fillRect(bx + 1.5, y + 1.5, bw - 3, 1);
+            g.fillStyle = 'rgba(30, 15, 10, 0.3)';
+            g.fillRect(bx + 1.5, y + rh - 2.5, bw - 3, 1);
+          });
+          for (let j = 0; j < 14; j++) {
+            const px = x + 2 + rnd() * (bw - 4);
+            const py = y + 2 + rnd() * (rh - 4);
+            g.fillStyle = rnd() < 0.5 ? 'rgba(40, 20, 15, 0.3)' : 'rgba(220, 170, 140, 0.25)';
+            wrapped(s, (dx) => g.fillRect(px + dx, py, 1 + rnd(), 1));
+          }
         }
+      }
+      // weathering: soft darker streaks running down
+      for (let i = 0; i < 30; i++) {
+        const x = rnd() * s;
+        const w = 4 + rnd() * 20;
+        const grad = g.createLinearGradient(0, 0, 0, s);
+        grad.addColorStop(0, 'rgba(30, 30, 25, 0.12)');
+        grad.addColorStop(1, 'rgba(30, 30, 25, 0)');
+        g.fillStyle = grad;
+        g.fillRect(x, 0, w, s);
       }
     },
     [1, 1],
@@ -444,7 +766,11 @@ export function buildWorld(scene) {
   baleMat.userData = SHARED;
   const walls = wallMaterials();
   for (const m of Object.values(walls)) m.userData = SHARED;
-  const crownMat = new THREE.MeshStandardMaterial({ color: '#2d5a2a', roughness: 0.95 });
+  const copingMat = new THREE.MeshStandardMaterial({ map: stonesTexture('#a39d90', 19, 500, 2)([1, 1]), roughness: 0.9 });
+  copingMat.userData = SHARED;
+  const crownMat = new THREE.MeshStandardMaterial({ map: needleTexture(), color: '#a8b8a0', roughness: 0.95 });
+  const barkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), roughness: 1 });
+  barkMat.userData = SHARED;
   crownMat.userData = SHARED;
   const whiteLine = new THREE.MeshStandardMaterial({ color: '#f4f3ee', roughness: 0.9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   whiteLine.userData = SHARED;
@@ -599,14 +925,14 @@ export function buildWorld(scene) {
       lawn.position.set(0, 0.002, -31);
       lawn.receiveShadow = true;
       group.add(lawn);
-      const gravel = new THREE.Mesh(new THREE.PlaneGeometry(6, 74), new THREE.MeshStandardMaterial({ color: '#b9ab8e', roughness: 1, polygonOffset: true, polygonOffsetFactor: -2 }));
+      const gravel = new THREE.Mesh(new THREE.PlaneGeometry(6, 74), new THREE.MeshStandardMaterial({ map: gravelTexture([3, 37]), roughness: 1, polygonOffset: true, polygonOffsetFactor: -2 }));
       gravel.rotation.x = -Math.PI / 2;
       gravel.position.set(0, 0.004, -31);
       gravel.receiveShadow = true;
       group.add(gravel);
     }
     if (course.id === 'alley') {
-      const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 132), new THREE.MeshStandardMaterial({ color: '#8a8272', roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }));
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 132), new THREE.MeshStandardMaterial({ map: flagTexture([8, 44]), roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }));
       floor.rotation.x = -Math.PI / 2;
       floor.position.set(0, 0.003, -59);
       floor.receiveShadow = true;
@@ -625,14 +951,17 @@ export function buildWorld(scene) {
 
     // walls: hedges and stone, with a coping on the stone
     world.walls = [...(course.walls ?? []).map((w) => ({ y: 0, ...w }))];
+    let capLift = 0;
     for (const w of course.walls ?? []) {
       const mesh = new THREE.Mesh(tiledBox(w.w, w.h, w.d, w.kind === 'hedge' ? 1.6 : 2.4), walls[w.kind]);
       mesh.position.set(w.x, (w.y ?? 0) + w.h / 2, w.z);
       mesh.castShadow = mesh.receiveShadow = true;
       group.add(mesh);
       if (w.kind === 'stone') {
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(w.w + 0.12, 0.12, w.d + 0.12), new THREE.MeshStandardMaterial({ color: '#a39d90', roughness: 0.9 }));
-        cap.position.set(w.x, (w.y ?? 0) + w.h + 0.06, w.z);
+        // (where walls meet their copings overlap: each a centimetre higher than the last, so no two share a top, which would flicker)
+        capLift = (capLift + 1) % 3;
+        const cap = new THREE.Mesh(tiledBox(w.w + 0.12, 0.12, w.d + 0.12, 1), copingMat);
+        cap.position.set(w.x, (w.y ?? 0) + w.h + 0.06 + capLift * 0.01, w.z);
         cap.castShadow = true;
         group.add(cap);
       }
@@ -687,11 +1016,11 @@ export function buildWorld(scene) {
     const trees = plantTrees(course);
     world.trees = trees;
     if (trees.length) {
-      const trunkGeo = new THREE.CylinderGeometry(0.18, 0.32, 1, 7);
+      const trunkGeo = new THREE.CylinderGeometry(0.18, 0.32, 1, 10);
       trunkGeo.translate(0, 0.5, 0);
-      const crownGeo = new THREE.ConeGeometry(1, 1, 9);
+      const crownGeo = new THREE.ConeGeometry(1, 1, 14);
       crownGeo.translate(0, 0.5, 0);
-      const trunks = new THREE.InstancedMesh(trunkGeo, darkWood, trees.length);
+      const trunks = new THREE.InstancedMesh(trunkGeo, barkMat, trees.length);
       const crowns = new THREE.InstancedMesh(crownGeo, crownMat, trees.length * 2);
       const m = new THREE.Matrix4();
       const q = new THREE.Quaternion();

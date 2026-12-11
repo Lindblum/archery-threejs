@@ -27,7 +27,7 @@ npm run preview    # the build, on http://localhost:5278
 | Options | Enter / Esc | Start |
 | After a round: again / practice / leaderboard | Space / P / — | A / X / B |
 
-Full draw takes just over a second: the reticle's ring turns green and the arrow flies at 82 m/s.
+Full draw takes just over a second: the bow bends and the string comes back as you pull, and at full draw the arrow flies at 82 m/s.
 Held past about 3.5 s, the aim wanders. **Sight Pins** (Options → Accessibility) mark where to hold for 10–50 m.
 Accessibility → **Show Arrow Path** draws, while the bow is drawn, a dashed curve where the arrow would
 fly if loosed now (without its random spread), to the first thing it would hit.

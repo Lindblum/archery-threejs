@@ -163,7 +163,21 @@ export function pickedChoice(items, pickId) {
 }
 
 /** A gamepad's name as the browser gives it, shortened ("Xbox 360 Controller (XInput STANDARD GAMEPAD)" → "Xbox 360 Controller"). */
-export const padName = (id) => (id ?? '').replace(/\s*\((?:STANDARD GAMEPAD|XInput[^)]*|Vendor:[^)]*)[^)]*\)/gi, '').replace(/\s+/g, ' ').trim() || 'Gamepad';
+// (known pads by maker and model, as the id carries them: Chrome's "Vendor: 054c Product: 09cc", Firefox's "054c-09cc-")
+const KNOWN_PADS = {
+  '054c:05c4': 'DualShock 4',
+  '054c:09cc': 'DualShock 4',
+  '054c:0ba0': 'DualShock 4',
+  '054c:0ce6': 'DualSense',
+  '054c:0df2': 'DualSense Edge',
+  '057e:2009': 'Switch Pro Controller',
+};
+export const padName = (id) => {
+  const m = /Vendor:\s*([0-9a-f]{4})\s*Product:\s*([0-9a-f]{4})/i.exec(id ?? '') ?? /^([0-9a-f]{4})-([0-9a-f]{4})-/i.exec(id ?? '');
+  const known = m && KNOWN_PADS[`${m[1].toLowerCase()}:${m[2].toLowerCase()}`];
+  return known ?? shortPadName(id);
+};
+const shortPadName = (id) => (id ?? '').replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i, '').replace(/\s*\((?:STANDARD GAMEPAD|XInput[^)]*|Vendor:[^)]*)[^)]*\)/gi, '').replace(/\s+/g, ' ').trim() || 'Gamepad';
 /** Eye Camera's choice that asks to use the cameras, so they can be listed (the browser hides them until then). */
 export const ALLOW_CAMERAS = 'allow-cameras';
 const cameraName = (camera, i) => (camera.label || `Camera ${i + 1}`).replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i, '');

@@ -99,6 +99,10 @@ export class Game {
     this.pathDot.renderOrder = 2;
     this.pathDot.visible = false;
     this.scene.add(this.pathDot);
+    this.pathZone = new THREE.Mesh(new THREE.CircleGeometry(1, 48), new THREE.MeshBasicMaterial({ color: '#ffd166', transparent: true, opacity: 0.18, depthTest: false, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+    this.pathZone.renderOrder = 1;
+    this.pathZone.visible = false;
+    this.scene.add(this.pathZone);
     this.pathShot = null; // XR: { from, dir, pull } while drawn (xr.js sets it each frame)
 
     // the bow, drawn over the world (its own scene, after the depth is cleared)
@@ -137,6 +141,7 @@ export class Game {
     this.lastEmit = 0;
     this.lastSecond = null;
     this.raycaster = new THREE.Raycaster();
+    if (import.meta.env.DEV) window.__game = this; // (for testing in the console)
     this.applyHandedness();
 
     this.onResize = () => this.resize();
@@ -489,6 +494,7 @@ export class Game {
     const line = this.pathLine;
     line.visible = !!shot && xr; // (windowed, drawOverlay draws it: the bow would hide it)
     this.pathDot.visible = line.visible;
+    this.pathZone.visible = line.visible;
     this.pathPoints = null;
     if (!shot) return;
     const pos = line.geometry.attributes.position;
@@ -518,6 +524,14 @@ export class Game {
       this.pathDot.scale.setScalar(Math.max(0.5, (0.006 * this.pathDot.position.distanceTo(this.camera.position)) / 0.06));
     }
     this.pathDot.visible = xr && n > 0;
+    // the spread: where 19 shots in 20 land (two sd of the shot's random turn), round the dot
+    this.pathSpread = n > 0 ? this.pathDot.position.distanceTo(shot.from) * Math.tan(2 * shotSpread(shot.pull) * DEG) : 0;
+    this.pathZone.visible = xr && n > 0;
+    if (this.pathZone.visible) {
+      this.pathZone.position.copy(this.pathDot.position);
+      this.pathZone.scale.setScalar(Math.max(0.05, this.pathSpread));
+      this.pathZone.lookAt(this.camera.getWorldPosition(new THREE.Vector3()));
+    }
     if (!xr) this.pathPoints = Array.from({ length: n }, (_, i) => new THREE.Vector3().fromBufferAttribute(pos, i));
     pos.needsUpdate = true;
     line.computeLineDistances();
@@ -885,13 +899,28 @@ export class Game {
     const dpr = devicePixelRatio;
     const b = this.bowState;
     const v3 = new THREE.Vector3();
-    for (const v of this.currentViews ?? []) {
+    const views = this.currentViews ?? [];
+    // 3D: SBS: the reticle at the depth of what it's on (its own place in each eye), so it fuses
+    // with the target rather than floating at the screen's depth, seen double against it
+    let aimPoint = null;
+    if (views.length > 1) {
+      this.raycaster.setFromCamera(this.aim, this.camera);
+      const from = this.camera.position;
+      const dir = this.raycaster.ray.direction;
+      const far = from.clone().addScaledVector(dir, 400);
+      const hit = this.arrows.firstHit(from, far, this.world);
+      aimPoint = from.clone().addScaledVector(dir, hit ? 400 * hit.t : this.settings.stereoConvergence);
+    }
+    const eyeInverse = new THREE.Matrix4();
+    for (const v of views) {
       const lw = v.width / v.squeeze; // (the logical width drawn in, before the squeeze)
       g.setTransform(dpr * v.squeeze, 0, 0, dpr, dpr * (v.x + v.width / 2), dpr * (h / 2));
       const toScreen = (ndc) => ({ x: ndc.x * v.ndcX * (lw / 2), y: -ndc.y * (h / 2) });
+      // things in the world: through this eye's own camera (in stereo each eye sees them from its side, at their depth)
+      eyeInverse.copy(v.camera.matrixWorld).invert();
       const project = (p) => {
-        v3.copy(p).project(this.camera);
-        return v3.z < 1 ? toScreen(v3) : null;
+        v3.copy(p).applyMatrix4(eyeInverse).applyMatrix4(v.camera.projectionMatrix);
+        return v3.z < 1 ? { x: v3.x * (lw / 2), y: -v3.y * (h / 2) } : null;
       };
       // the targets not yet hit: a marker above each, with its distance
       if (this.active) {
@@ -931,6 +960,19 @@ export class Game {
           for (const q of pts.slice(1)) g.lineTo(q.x, q.y);
           g.stroke();
           const end = pts[pts.length - 1];
+          // the spread: a faint disc as wide as where 19 shots in 20 land
+          const last = this.pathPoints[this.pathPoints.length - 1];
+          const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+          const edge = project(last.clone().addScaledVector(right, this.pathSpread ?? 0));
+          if (edge) {
+            const rad = Math.hypot(edge.x - end.x, edge.y - end.y);
+            if (rad > 5) {
+              g.fillStyle = 'rgba(255, 209, 102, 0.16)';
+              g.beginPath();
+              g.arc(end.x, end.y, rad, 0, Math.PI * 2);
+              g.fill();
+            }
+          }
           g.fillStyle = 'rgba(255, 209, 102, 0.95)';
           g.beginPath();
           g.arc(end.x, end.y, 4, 0, Math.PI * 2);
@@ -968,21 +1010,9 @@ export class Game {
         g.stroke();
       }
       if (!this.active) continue;
-      const aim = toScreen(this.aim);
+      const aim = (aimPoint && project(aimPoint)) || toScreen(this.aim);
       const pxPerRad = h / 2 / Math.tan((this.camera.fov * DEG) / 2);
-      // the reticle: a ring as wide as the spread now (two sd), and a dot
-      const spread = shotSpread(b.pull) * 2 * DEG * pxPerRad;
-      g.strokeStyle = b.pull >= 1 ? 'rgba(79, 216, 168, 0.95)' : 'rgba(255, 255, 255, 0.85)';
-      g.lineWidth = 1.5;
-      if (b.raise > 0.5) {
-        g.beginPath();
-        g.arc(aim.x, aim.y, Math.max(4, spread), 0, Math.PI * 2);
-        g.stroke();
-      }
-      g.fillStyle = 'rgba(255, 255, 255, 0.9)';
-      g.beginPath();
-      g.arc(aim.x, aim.y, 2, 0, Math.PI * 2);
-      g.fill();
+      // (no reticle: the bow, the sight pins and Show Arrow Path aim)
       // the sight pins: beneath the aim, where an arrow at full draw drops to at each distance
       if (this.settings.sightPins && b.raise > 0.5) {
         g.globalAlpha = 0.35 + 0.65 * b.pull;
@@ -1002,14 +1032,6 @@ export class Game {
           g.fillText(`${d}`, aim.x + 11, y + 4);
         }
         g.globalAlpha = 1;
-      }
-      // the draw: an arc under the reticle filling as it's pulled
-      if (b.raise > 0.5 && b.pull > 0) {
-        g.strokeStyle = b.pull >= 1 ? '#4fd8a8' : 'rgba(255, 255, 255, 0.8)';
-        g.lineWidth = 3;
-        g.beginPath();
-        g.arc(aim.x, aim.y, 34, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * b.pull));
-        g.stroke();
       }
     }
     g.setTransform(1, 0, 0, 1, 0, 0);
