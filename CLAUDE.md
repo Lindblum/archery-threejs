@@ -2,6 +2,7 @@
 
 Shared menu / UI conventions for our three.js projects (style, panels, icons, common options):
 @../threejs-ui/README.md
+Before changing XR panels, icons or the CSS, read ../threejs-ui/XR.md, ICONS.md or LOOK.md; note differences from them in ../threejs-ui/DRIFT.md.
 
 Plain three.js game (src/game/) under a React menu shell taken from earth-threejs (Hud.jsx, menu.js, Icon.jsx, styles.css).
 Starts in Practice (phase 'practice'); Options → Game → Course starts a round of one of the courses in src/game/course.js (world.js rebuilds the scenery per course). Leaderboards are per course.
