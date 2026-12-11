@@ -1,14 +1,15 @@
-// Options menu model (threejs-ui: one template; here only the windowed renderer, Hud.jsx, as
-// the game has no XR yet): the groups Game, Controls, Display and Accessibility, each opening a
+// Options menu model (threejs-ui: one template, two renderers: Hud.jsx windowed, game/xrPanel.js
+// in XR): the groups Game, Controls, Display and Accessibility, each opening a
 // list of setting buttons beneath it, each "Name: Value". A dropdown opens a list of choices
 // beneath it (a chevron on its right); a slider sets a value along its track; the rest toggle or
 // act when pressed.
 //
 // Controls differs from the other projects' (a group with no settings): it has the gamepad,
-// gyro and eye-aim settings first, then the shared drawing of the input last touched.
+// gyro and eye-aim settings first, then the shared drawing of the input last touched. In XR the
+// aiming settings (the mouse's, the gyro's, the eyes') are disabled: the bow is aimed by hand.
 
 import { INPUT_NAMES, controlsGuide } from './controlsGuide.js';
-import { CONTROLS } from './controls.js';
+import { controlsFor } from './controls.js';
 import { COURSES, PRACTICE, courseById } from './game/course.js';
 
 export const MENU_TITLE = 'Archery';
@@ -41,7 +42,7 @@ export function parseColor(id) {
   return /^#[0-9a-f]{6}$/i.test(value) ? { id: name, value: value.toLowerCase() } : null;
 }
 
-/** Display → View Mode. The XR views are listed (as everywhere) but this game has no XR yet. */
+/** Display → View Mode. Of the XR views, the headset's: the phones' are listed (as everywhere) but not in this game. */
 export const VIEWS = ['normal', 'sbs', 'sbsFull', 'hmd', 'phoneAR', 'phoneViewer'];
 export const XR_VIEWS = ['hmd', 'phoneAR', 'phoneViewer'];
 export const SCREEN_STEREO_VIEWS = ['sbs', 'sbsFull'];
@@ -54,19 +55,27 @@ const VIEW_LABELS = {
   phoneViewer: 'XR: Phone Viewer',
 };
 const VIEW_ICONS = { normal: 'monitor', sbs: 'monitorSbs', sbsFull: 'monitorSbsFull', hmd: 'vr', phoneAR: 'phone', phoneViewer: 'phoneViewer' };
-const NO_XR = 'This game has no XR yet';
+const NO_PHONE_XR = "Not in this game: it's played in a headset";
+const NO_HEADSET = 'Needs a WebXR headset (its browser, or a PC browser with a headset connected)';
+const NOT_IN_XR = 'Not used in XR: you aim the bow with your hands';
+/** In XR, these settings don't apply: disabled there. */
+const XR_UNUSED = ['aimSensitivity', 'invertY', 'gyroMode', 'findGyro', 'gyroSensitivity', 'camera', 'calibrate', 'eyeMode', 'eyeSensitivity', 'eyeSmoothing'];
+/** Accessibility → Handedness: which hand draws (the bow in the other). */
+export const HANDEDNESS = ['right', 'left'];
+const HANDEDNESS_LABELS = { right: 'Right-Handed', left: 'Left-Handed' };
 
-/** The views this device can show: the windowed ones (3D: SBS not in a headset's browser). */
+/** The views this device can show: the windowed ones (3D: SBS not in a headset's browser), and the headset's if WebXR has one (`env.xr`). */
 export function availableViews(env) {
-  return VIEWS.filter((view) => (SCREEN_STEREO_VIEWS.includes(view) ? !env.headset : view === 'normal'));
+  return VIEWS.filter((view) => (SCREEN_STEREO_VIEWS.includes(view) ? !env.headset : view === 'normal' || (view === 'hmd' && env.xr)));
 }
 
 /** Controls → Gyro Aim and Eye Aim, in list order. */
 export const GYRO_MODES = ['off', 'drawn', 'always'];
 const GYRO_LABELS = { off: 'Off', drawn: 'While Drawn', always: 'Always' };
 /** Eye Aim: off, or on (the view turns toward where you look; the arrow still flies where the bow points). */
-export const EYE_MODES = ['off', 'steer'];
-const EYE_LABELS = { off: 'Off', steer: 'On' };
+// (Always keeps its old id, 'steer', so a saved On stays on)
+export const EYE_MODES = ['off', 'drawn', 'steer'];
+const EYE_LABELS = { off: 'Off', drawn: 'While Drawn', steer: 'Always' };
 
 /** A label's setting name and its value, split at the first ": ". */
 export function splitLabel(label) {
@@ -79,6 +88,8 @@ export const PICK_PREFIX = 'pick:';
 /** Controls → Aim Sensitivity (mouse and right stick) and Gyro Sensitivity: a multiplier. */
 export const AIM_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.05, default: 1 });
 export const GYRO_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.25, default: 1 });
+/** Controls → Eye Turn Speed: how fast the view turns toward where you look (1: as it did). */
+export const EYE_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.25, default: 1 });
 /** Controls → Eye Smoothing: how much the gaze is steadied (more: steadier, slower to follow). */
 export const EYE_SMOOTHING = Object.freeze({ min: 0, max: 0.9, step: 0.1, default: 0.5 });
 
@@ -171,12 +182,13 @@ export function menuItems(state, env) {
         'camera',
         'calibrate',
         'eyeMode',
+        'eyeSensitivity',
         'eyeSmoothing',
       ]),
     },
     group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'vsync', 'xrResolution']),
-    group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
-  ].map((item) => (item.id === 'controls' ? { ...item, group: { ...item.group, guide: controlsOpen ? controlsGuide(input, CONTROLS) : null } } : item));
+    group('accessibility', 'Accessibility', 'accessibility', ['handedness', 'volume', 'vibration', 'textSize', 'controllerGuide']),
+  ].map((item) => (item.id === 'controls' ? { ...item, group: { ...item.group, guide: controlsOpen ? controlsGuide(input, controlsFor(state.handedness)) : null } } : item));
 }
 
 function settingsById(state, env) {
@@ -300,9 +312,18 @@ function settingsById(state, env) {
       label: `Eye Aim: ${EYE_LABELS[eye.calibrated ? state.eyeMode : 'off'] ?? 'Off'}`,
       icon: state.eyeMode !== 'off' && eye.calibrated ? 'eyeOn' : 'eyeOff',
       disabled: !eye.calibrated,
+      dropdown: eye.calibrated ? dropdown(state, 'eyeMode', EYE_MODES.map((m) => ({ value: m, label: EYE_LABELS[m], icon: m === 'off' ? 'eyeOff' : 'eyeOn' })), state.eyeMode) : undefined,
       title: eye.calibrated
-        ? 'Experimental. Like a gyro: the view turns toward where you look, bringing it to the middle. The arrow still flies where the bow points'
+        ? 'Experimental. Like a gyro: the view turns toward where you look, bringing it to the middle. While Drawn, only with the bow drawn; Always, all the time. The arrow still flies where the bow points'
         : 'Choose an Eye Camera and Calibrate Eye Aim first',
+    },
+    {
+      id: 'eyeSensitivity',
+      label: `Eye Turn Speed: ${percent(state.eyeSensitivity)}`,
+      icon: 'eyeOn',
+      slider: { ...EYE_SENSITIVITY, value: state.eyeSensitivity },
+      disabled: !eye.calibrated,
+      title: eye.calibrated ? 'How fast the view turns toward where you look (more: quicker). How steadily the blue ring follows your eyes is Eye Smoothing' : 'Calibrate Eye Aim first',
     },
     {
       id: 'eyeSmoothing',
@@ -310,7 +331,7 @@ function settingsById(state, env) {
       icon: 'smoothing',
       slider: { ...EYE_SMOOTHING, value: state.eyeSmoothing },
       disabled: !eye.calibrated,
-      title: eye.calibrated ? 'More: a steadier gaze point that follows your eyes more slowly' : 'Calibrate Eye Aim first',
+      title: eye.calibrated ? 'How steadily the blue ring (where you look) follows your eyes: more, steadier but slower to catch up; less, quicker but jittery. It steers the view, so a steadier ring turns it more smoothly' : 'Calibrate Eye Aim first',
     },
     // --- Display ---
     {
@@ -327,7 +348,7 @@ function settingsById(state, env) {
             label: VIEW_LABELS[view],
             icon: VIEW_ICONS[view],
             disabled: unavailable,
-            title: unavailable ? (XR_VIEWS.includes(view) ? NO_XR : `A headset's browser can't show ${VIEW_LABELS[view]}`) : undefined,
+            title: unavailable ? (view === 'hmd' ? NO_HEADSET : XR_VIEWS.includes(view) ? NO_PHONE_XR : `A headset's browser can't show ${VIEW_LABELS[view]}`) : undefined,
           };
         }),
         state.view,
@@ -356,7 +377,7 @@ function settingsById(state, env) {
       dropdown: dropdown(
         state,
         'background',
-        BACKGROUNDS.map((b) => ({ value: b, label: BACKGROUND_LABELS[b], icon: b, disabled: b === 'passthrough', title: b === 'passthrough' ? NO_XR : undefined })),
+        BACKGROUNDS.map((b) => ({ value: b, label: BACKGROUND_LABELS[b], icon: b, disabled: b === 'passthrough', title: b === 'passthrough' ? 'Not in this game: archery needs its range round you' : undefined })),
         state.background,
       ),
     },
@@ -387,10 +408,21 @@ function settingsById(state, env) {
       label: `XR Resolution: ${percent(state.xrResolution)}`,
       icon: 'xrResolution',
       slider: { ...XR_RESOLUTION, value: state.xrResolution },
-      disabled: true,
-      title: 'Needs an XR View Mode',
+      disabled: state.view !== 'hmd' && !env.inXR,
+      title:
+        state.view !== 'hmd' && !env.inXR
+          ? 'Needs an XR View Mode'
+          : env.inXR
+            ? "The headset's picture, sharper or lighter on the GPU: takes effect the next time you enter XR"
+            : "The headset's picture, sharper or lighter on the GPU",
     },
     // --- Accessibility ---
+    {
+      id: 'handedness',
+      label: `Handedness: ${HANDEDNESS_LABELS[state.handedness] ?? HANDEDNESS_LABELS.right}`,
+      icon: state.handedness === 'left' ? 'handLeft' : 'handRight',
+      title: 'Which hand draws the string: the bow is in the other (in XR, and on the screen)',
+    },
     {
       id: 'volume',
       label: `Volume: ${state.volume > 0 ? percent(state.volume) : 'Off'}`,
@@ -411,10 +443,12 @@ function settingsById(state, env) {
       label: `XR Control Guides: ${onOff(state.controllerGuide)}`,
       icon: state.controllerGuide ? 'controllerGuideOn' : 'controllerGuideOff',
       disabled: true,
-      title: NO_XR,
+      title: "Not in this game's XR yet: Options → Controls shows what each button does",
     },
   ];
-  return Object.fromEntries(items.map((item) => [item.id, item]));
+  // (in XR, the aiming settings don't apply)
+  const shown = env.inXR ? items.map((item) => (XR_UNUSED.includes(item.id) ? { ...item, disabled: true, dropdown: undefined, slider: item.slider, title: NOT_IN_XR } : item)) : items;
+  return Object.fromEntries(shown.map((item) => [item.id, item]));
 }
 
 /**
@@ -438,9 +472,9 @@ function labelSets(env) {
           for (const eyeMode of EYE_MODES) {
             const state = {
               groups: [], dropdowns: [], sightPins: flag, clearArmed: flag, gamepad: flag ? 'Wireless Controller Pro' : 'auto', aimSensitivity: AIM_SENSITIVITY.max,
-              invertY: flag, gyroMode, gyroSensitivity: GYRO_SENSITIVITY.max, camera: flag ? 'x' : '', eyeMode, eyeSmoothing: EYE_SMOOTHING.max, view,
+              invertY: flag, gyroMode, gyroSensitivity: GYRO_SENSITIVITY.max, camera: flag ? 'x' : '', eyeMode, eyeSensitivity: EYE_SENSITIVITY.max, eyeSmoothing: EYE_SMOOTHING.max, view,
               stereoDepth: STEREO_DEPTH.max, stereoConvergence: STEREO_CONVERGENCE.max, background, skybox: flag ? 'day' : 'stars', solidColor: '#ffffff', vsync: flag, xrResolution: 1, volume: 1, vibration: VIBRATION.max,
-              textSize: TEXT_SIZE.max, controllerGuide: flag,
+              textSize: TEXT_SIZE.max, controllerGuide: flag, handedness: flag ? 'left' : 'right',
             };
             for (const e of [env, { ...longEnv, inRound: flag }])
               for (const item of Object.values(settingsById(state, e))) {

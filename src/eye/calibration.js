@@ -16,6 +16,8 @@
 // The eye's gain is chosen too, from a range, whichever guesses the points best (left out in turn);
 // it matters only as far as the head moved while calibrating, and otherwise stays near the usual.
 
+import { headZone } from './position.js';
+
 export const MODEL_VERSION = 2;
 const GAINS = [1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 4];
 const USUAL_GAIN = 2.5;
@@ -93,7 +95,7 @@ function fitAffine(rows) {
 export const onScreen = (fit, p) => ({ x: fit.bx[0] + fit.bx[1] * p.x + fit.bx[2] * p.y, y: fit.by[0] + fit.by[1] * p.x + fit.by[2] * p.y });
 
 /**
- * The mapping from `samples` ([{ f: features, x, y }]): { version, center, gain, bx, by } (see
+ * The mapping from `samples` ([{ f: features, x, y }]): { version, center, gain, bx, by, head } (see
  * predictGaze), with `error`, how far off it is on average (a share of the view's width), and
  * `perPoint` ([{ x, y, gx, gy }]) to show it. Both are honest: each point is guessed by a mapping
  * made without it (left out in turn), so they say how it does on places it wasn't shown, as in play.
@@ -127,7 +129,8 @@ export function fitCalibration(samples, aspect = 16 / 9) {
       if (!best || score < best.score) best = { score, error, perPoint, gain, fit: fitAffine(rows) };
     }
   if (!best) throw new Error('The eyes were never seen looking toward the screen');
-  return { version: MODEL_VERSION, center, gain: best.gain, bx: best.fit.bx, by: best.fit.by, error: best.error, perPoint: best.perPoint };
+  // (and where the head was meanwhile: the place to come back to, and the zone it's good in)
+  return { version: MODEL_VERSION, center, gain: best.gain, bx: best.fit.bx, by: best.fit.by, error: best.error, perPoint: best.perPoint, head: headZone(samples) };
 }
 
 /** Where `features` look, by `model`: { x, y }, shares of the view (may run past 0..1), or null. */

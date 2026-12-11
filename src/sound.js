@@ -173,6 +173,9 @@ export const playEnd = (cleared) => chime(cleared ? [523.25, 659.25, 784, 1046.5
 export const playWarn = () => chime([440], 0, 0.06, 0.12);
 
 /** The page's first click or key lets the audio play. Returns the undo. */
+/** Wakes the sound (a gesture the page doesn't hear: an XR session's select or squeeze). */
+export const wakeSound = () => audio();
+
 export function initSound() {
   const wake = () => audio();
   window.addEventListener('pointerdown', wake, { capture: true });

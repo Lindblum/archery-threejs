@@ -2,17 +2,39 @@
 // follows it with their eyes; at each stop the tracker's features are sampled while the dot
 // shrinks, and it turns green when it has enough (a stop where the eyes can't be seen is tried
 // again). Then the mapping is made (calibration.js) and shown: each point, where the mapping
-// guesses it, and a live dot where you look now, to try it. Use it, redo it, or cancel.
-// Beside the steps, the camera's picture and the 3D awareness map (awarenessMap.js): the screen,
-// the camera, the head, the eyes and their sight lines as Eye Aim sees them, turned by a drag or
-// the right stick.
+// guesses it. Use it, redo it, or cancel. Before and after the dots, a live dot shows where you look,
+// over everything, the card included: by the new mapping, else this camera's saved one, else a guess.
+// Beside the steps, the camera's picture and the 3D awareness map (awarenessMap.js): the display,
+// the camera, the head, the eyes and their sight lines as Eye Aim sees them. The display's size and the
+// camera's place on it are set by the fields beneath, or on the map: drag the camera, or an edge.
+// The map: a right drag (or the right stick) turns it, a left drag pans it, the wheel zooms.
+//
+// Before the dots, the camera's picture marks where the head should be (position.js: this camera's last
+// calibration's place, or a usual one), an arrow and words saying which way to move; Start is offered
+// once the head has been in place a moment (Start Anyway before). While the dots run, a warning if the
+// head strays far, or near the picture's edge.
 //
 // Keys: Space / Enter (or the pad's A) go on, R (or X) redoes, Esc (or B) cancels.
 
 import { useEffect, useRef, useState } from 'react';
-import { CALIBRATION_POINTS, GazeFilter, fitCalibration, predictGaze } from './calibration.js';
+import { CALIBRATION_POINTS, GazeFilter, fitCalibration, predictGaze, usableCalibration } from './calibration.js';
 import { playTick, playScore } from '../sound.js';
-import { defaultMapView, drawAwarenessMap } from './awarenessMap.js';
+import { defaultMapView, dragDisplay, drawAwarenessMap, edgeCursor, mapHit, mapProjection, panMapView, zoomMapView } from './awarenessMap.js';
+import {
+  CAMERA_X,
+  CAMERA_Y,
+  DISPLAY_HEIGHT,
+  DISPLAY_WIDTH,
+  cameraXLabel,
+  cameraYLabel,
+  cleanDisplay,
+  displayModel,
+  loadDisplay,
+  saveDisplay,
+} from './display.js';
+import Icon from '../Icon.jsx';
+import { headCheck, movesText, targetInPicture, targetPlace } from './position.js';
+import { splitLabel } from '../menu.js';
 
 const MOVE_S = 0.7; // the dot travelling to its next stop
 const SETTLE_S = 0.45; // then still, before sampling (the eyes catching up)
@@ -43,11 +65,15 @@ function fakeFrame() {
 
 export default function EyeWizard({ tracker, smoothing, previous, onDone, onCancel }) {
   const canvas = useRef(null);
+  const gazeCanvas = useRef(null); // (the live gaze, over the card)
   const preview = useRef(null);
   const map = useRef(null);
   const mapView = useRef(defaultMapView());
   const [phase, setPhase] = useState('intro'); // 'intro' | 'points' | 'result'
   const [face, setFace] = useState(false);
+  // the head against where it should be: { ready (in place a moment), text (which way to move) }
+  const [place, setPlace] = useState({ ready: false, text: null });
+  const placeRef = useRef(place);
   const [, setStatus] = useState(tracker.status); // (drawn again as the camera starts, or fails)
   useEffect(() => tracker.subscribe((what) => what === 'status' && setStatus(tracker.status)), [tracker]);
   const [message, setMessage] = useState('');
@@ -71,34 +97,105 @@ export default function EyeWizard({ tracker, smoothing, previous, onDone, onCanc
     playTick();
     onCancel();
   };
-  actions.current = { start, use, cancel, phase, face, result };
+  actions.current = { start, use, cancel, phase, face, result, ready: place.ready };
   const previousRef = useRef(previous);
   previousRef.current = previous;
-  // a drag on the map turns it
+  // the display: its size and the camera's place on it (display.js), kept as it changes
+  const [display, setDisplayState] = useState(loadDisplay);
+  const displayRef = useRef(display);
+  displayRef.current = display;
+  const setDisplay = (d) => {
+    const next = cleanDisplay(d);
+    displayRef.current = next;
+    setDisplayState(next);
+    saveDisplay(next);
+  };
+
+  // the map: a right drag turns it, a left one pans it, or drags the camera or an edge it starts on
   const drag = useRef(null);
+  const hover = useRef(null);
+  const at = (e) => {
+    const b = e.currentTarget.getBoundingClientRect();
+    return { x: e.clientX - b.left, y: e.clientY - b.top, w: b.width, h: b.height };
+  };
+  const cursorFor = (p, hit) => {
+    if (!hit) return '';
+    if (hit.camera) return 'move';
+    if (hit.edges.length > 1) return 'move';
+    return `${edgeCursor(p.w, p.h, mapView.current, displayRef.current, hit.edges[0])}-resize`;
+  };
   const onMapDown = (e) => {
-    drag.current = { x: e.clientX, y: e.clientY };
+    const p = at(e);
+    if (e.button === 2) drag.current = { kind: 'turn', ...p };
+    else if (e.button === 0) {
+      const hit = mapHit(p.w, p.h, mapView.current, displayRef.current, p.x, p.y);
+      drag.current = hit ? { kind: 'display', hit, ...p } : { kind: 'pan', ...p };
+    } else if (e.button === 1) drag.current = { kind: 'pan', ...p };
+    else return;
+    e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const onMapMove = (e) => {
-    if (!drag.current) return;
+    const p = at(e);
+    const d = drag.current;
     const v = mapView.current;
-    v.yaw += (e.clientX - drag.current.x) * 0.01;
-    v.pitch = Math.max(-1.4, Math.min(1.4, v.pitch + (e.clientY - drag.current.y) * 0.01));
-    drag.current = { x: e.clientX, y: e.clientY };
+    if (!d) {
+      hover.current = mapHit(p.w, p.h, v, displayRef.current, p.x, p.y);
+      e.currentTarget.style.cursor = cursorFor(p, hover.current);
+      return;
+    }
+    if (d.kind === 'turn') {
+      v.yaw += (p.x - d.x) * 0.01;
+      v.pitch = Math.max(-1.4, Math.min(1.4, v.pitch + (p.y - d.y) * 0.01));
+    } else if (d.kind === 'pan') panMapView(v, p.w, p.h, p.x - d.x, p.y - d.y);
+    else {
+      const { onPlane } = mapProjection(p.w, p.h, v);
+      const a = onPlane(d.x, d.y);
+      const b = onPlane(p.x, p.y);
+      if (a && b) {
+        const move = [b[0] - a[0], b[1] - a[1]];
+        setDisplay(dragDisplay(displayRef.current, d.hit, move));
+        // (the camera dragged: the view goes with it, so the display stays still and the camera follows the pointer)
+        if (d.hit.camera) v.target = v.target.map((t, k) => (k < 2 ? t - move[k] : t));
+      }
+    }
+    drag.current = { ...d, x: p.x, y: p.y };
   };
   const onMapUp = () => (drag.current = null);
+  const onMapLeave = () => {
+    if (!drag.current) hover.current = null;
+  };
+  // the wheel on the map zooms it, about the pointer (a listener of our own: React's wheel events can't stop the page's scroll)
+  useEffect(() => {
+    const c = map.current;
+    if (!c) return;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const b = c.getBoundingClientRect();
+      zoomMapView(mapView.current, e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY, b.width, b.height, e.clientX - b.left, e.clientY - b.top);
+    };
+    c.addEventListener('wheel', onWheel, { passive: false });
+    return () => c.removeEventListener('wheel', onWheel);
+  }, [phase]);
 
   // keys
   useEffect(() => {
     const onKey = (e) => {
       const a = actions.current;
+      // (typing in a field: its keys are its own, but Esc leaves the field)
+      if (e.target.closest?.('input') && e.code !== 'Escape') return;
+      if (e.target.closest?.('input')) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.target.blur();
+        return;
+      }
       e.stopPropagation();
       e.preventDefault();
       if (e.repeat) return;
       if (e.code === 'Escape' || e.code === 'Backspace') a.cancel();
       else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') {
-        if (a.phase === 'intro' && a.face) a.start();
+        if (a.phase === 'intro' && a.ready) a.start();
         else if (a.phase === 'result') a.use();
       } else if (e.code === 'KeyR' && a.phase === 'result') a.start();
     };
@@ -112,6 +209,7 @@ export default function EyeWizard({ tracker, smoothing, previous, onDone, onCanc
     let last = performance.now();
     let was = [];
     const filter = new GazeFilter();
+    let inPlaceSince = null;
     const tick = (now) => {
       frame = requestAnimationFrame(tick);
       const dt = Math.min(0.1, (now - last) / 1000);
@@ -121,7 +219,7 @@ export default function EyeWizard({ tracker, smoothing, previous, onDone, onCanc
       was = pad.now;
       if (pad.edges.b) a.cancel();
       if (pad.edges.a) {
-        if (a.phase === 'intro' && a.face) a.start();
+        if (a.phase === 'intro' && a.ready) a.start();
         else if (a.phase === 'result') a.use();
       }
       if (pad.edges.x && a.phase === 'result') a.start();
@@ -136,6 +234,19 @@ export default function EyeWizard({ tracker, smoothing, previous, onDone, onCanc
       const latest = FAKE_FACE && !tracker.latest?.face ? fakeFrame() : tracker.latest;
       const seen = Boolean(latest?.face);
       if (seen !== a.face) setFace(seen);
+      // the head's place: before the dots, against the target (in place for half a second: ready); during
+      // them, loosely (a warning only when far off)
+      const prev = usableCalibration(previousRef.current) ? previousRef.current : null;
+      const target = targetPlace(prev);
+      const check = a.phase === 'points' ? headCheck(latest, target, 2) : headCheck(latest, target);
+      if (check?.ok) inPlaceSince ??= now;
+      else inPlaceSince = null;
+      const ready = a.phase !== 'points' && inPlaceSince != null && now - inPlaceSince > 500;
+      const text = !check ? null : a.phase === 'points' ? (check.ok ? null : `${movesText(check)}: your head is far from where it should be`) : movesText(check);
+      if (ready !== placeRef.current.ready || text !== placeRef.current.text) {
+        placeRef.current = { ready, text };
+        setPlace(placeRef.current);
+      }
       const c = canvas.current;
       if (!c) return;
       const w = (c.width = c.clientWidth * devicePixelRatio);
@@ -145,23 +256,12 @@ export default function EyeWizard({ tracker, smoothing, previous, onDone, onCanc
       const r = devicePixelRatio;
 
       if (a.phase === 'points' && run.current) step(run.current, dt, latest, g, w, h, r);
-      if (a.phase === 'result' && a.result) {
-        drawResult(g, a.result, w, h, r);
-        if (latest?.face && !latest.blink && predictGaze(a.result, latest.features)) {
-          const guess = predictGaze(a.result, latest.features);
-          const p = guess && filter.filter(guess, latest.time, smoothing);
-          g.fillStyle = 'rgba(90, 160, 255, 0.9)';
-          g.strokeStyle = '#fff';
-          g.lineWidth = 2 * r;
-          g.beginPath();
-          g.arc(p.x * w, p.y * h, 11 * r, 0, Math.PI * 2);
-          g.fill();
-          g.stroke();
-        }
-      }
+      if (a.phase === 'result' && a.result) drawResult(g, a.result, w, h, r);
+      const model = a.result ?? (usableCalibration(previousRef.current) ? previousRef.current : null);
+      drawGaze(gazeCanvas.current, a.phase === 'points' ? null : latest, model ?? displayModel(displayRef.current), !model, filter, smoothing);
       if (a.phase !== 'points') {
-        drawPreview(preview.current, tracker, latest);
-        drawAwarenessMap(map.current, latest, a.result ?? previousRef.current, mapView.current);
+        drawPreview(preview.current, tracker, latest, a.phase === 'intro' ? { target, check, ready } : null);
+        drawAwarenessMap(map.current, latest, model, displayRef.current, mapView.current, drag.current?.hit ?? hover.current);
       }
     };
     frame = requestAnimationFrame(tick);
@@ -250,7 +350,10 @@ export default function EyeWizard({ tracker, smoothing, previous, onDone, onCanc
       <canvas ref={canvas} className="eye-wizard-canvas" />
       {phase !== 'points' && (
         <div className="eye-wizard-card card">
-          <h1>{phase === 'result' ? `Eye Aim: ${quality}` : 'Calibrate Eye Aim'}</h1>
+          <h1>
+            <Icon name="calibrate" />
+            {phase === 'result' ? `Eye Aim: ${quality}` : 'Calibrate Eye Aim'}
+          </h1>
           <canvas ref={preview} className="eye-preview" width={640} height={360} />
           <canvas
             ref={map}
@@ -259,15 +362,49 @@ export default function EyeWizard({ tracker, smoothing, previous, onDone, onCanc
             onPointerMove={onMapMove}
             onPointerUp={onMapUp}
             onPointerCancel={onMapUp}
+            onPointerLeave={onMapLeave}
+            onContextMenu={(e) => e.preventDefault()}
             onDoubleClick={() => (mapView.current = defaultMapView())}
-            title="Drag (or the right stick) to turn it; double-click to set it straight"
+            title="Right drag (or the right stick) turns it, left drag pans, the wheel zooms; drag the camera or the display's edges to fit yours; double-click sets the view straight"
           />
-          <p className="eye-face">{tracker.status === 'on' ? (face ? 'Face found' : 'Looking for your face…') : tracker.status === 'error' ? tracker.error : 'Starting the camera…'}</p>
+          <div className="eye-display">
+            <NumberField label="Display Width" spec={DISPLAY_WIDTH} value={display.width} onChange={(width) => setDisplay({ ...display, width })} />
+            <NumberField label="Display Height" spec={DISPLAY_HEIGHT} value={display.height} onChange={(height) => setDisplay({ ...display, height })} />
+            <SliderField
+              label={`Camera Across: ${cameraXLabel(display.cameraX)}`}
+              spec={CAMERA_X}
+              value={display.cameraX}
+              onChange={(cameraX) => setDisplay({ ...display, cameraX })}
+              title="How far the camera sits right (or left) of the display's middle, as you face it"
+            />
+            <SliderField
+              label={`Camera Height: ${cameraYLabel(display.cameraY)}`}
+              spec={CAMERA_Y}
+              value={display.cameraY}
+              onChange={(cameraY) => setDisplay({ ...display, cameraY })}
+              title="How far the camera sits above (or below) the display's top edge"
+            />
+          </div>
+          <p className={`eye-face${phase === 'intro' && face ? (place.ready ? ' ok' : ' move') : ''}`}>
+            {tracker.status === 'on'
+              ? !face
+                ? 'Looking for your face…'
+                : phase === 'intro'
+                  ? place.text ?? (place.ready ? 'In place: ready to start' : 'Hold still…')
+                  : 'Face found'
+              : tracker.status === 'error'
+                ? tracker.error
+                : 'Starting the camera…'}
+          </p>
           {phase === 'intro' ? (
             <>
               <p className="note">
-                Sit as you will play, your face lit and both eyes in view. Follow the red dot and look at its centre until it turns green. Your head
+                Sit as you will play, your face lit and both eyes in view, and move until your face fills the dashed oval on the camera's picture
+                {previous ? ' (where you sat for the last calibration)' : ''}: the arrow shows which way. Then follow the red dot and look at its centre until it turns green. Your head
                 needn't be still: let it move naturally, even turn a little toward the far dots; the mapping follows the head as well as the eyes. {CALIBRATION_POINTS.length} dots, about 30 seconds.
+              </p>
+              <p className="note">
+                The blue dot is where Eye Aim thinks you look: by this camera's last calibration, or (a hollow ring) a rough guess before any.
               </p>
               <p className="note">The mapping is made for this window: calibrate at the size you'll play at (full screen is best).</p>
             </>
@@ -280,13 +417,13 @@ export default function EyeWizard({ tracker, smoothing, previous, onDone, onCanc
           {message && <p className="note error">{message}</p>}
           <div className="card-buttons">
             {phase === 'intro' ? (
-              <button className="menu-btn primary" disabled={!face} onClick={start}>
-                Start
+              <button className={`menu-btn${place.ready ? ' primary' : ''}`} disabled={!face} onClick={start} title={place.ready ? undefined : 'Your head is not where it should be: the calibration may be less exact'}>
+                {place.ready || !face ? 'Start' : 'Start Anyway'}
               </button>
             ) : (
               <>
                 <button className="menu-btn primary" onClick={use}>
-                  Use It
+                  Apply
                 </button>
                 <button className="menu-btn" onClick={start}>
                   Redo
@@ -299,8 +436,94 @@ export default function EyeWizard({ tracker, smoothing, previous, onDone, onCanc
           </div>
         </div>
       )}
-      {phase === 'points' && message && <p className="eye-wizard-message">{message}</p>}
+      {phase === 'points' && (message || place.text) && <p className="eye-wizard-message">{message || place.text}</p>}
+      <canvas ref={gazeCanvas} className="eye-wizard-canvas eye-wizard-gaze" />
     </div>
+  );
+}
+
+/**
+ * The live gaze on `c` (the window's size, over everything): where `latest` looks by `model` (a hollow
+ * ring if it's only `guessed`: the described display, uncalibrated); held at the window's edge when it falls past it. Cleared
+ * with no face, a blink, or `latest` null (while the dots run, not to draw the eyes from them).
+ */
+function drawGaze(c, latest, model, guessed, filter, smoothing) {
+  if (!c) return;
+  const r = devicePixelRatio;
+  const w = (c.width = c.clientWidth * r);
+  const h = (c.height = c.clientHeight * r);
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, w, h);
+  if (!latest?.face || latest.blink) return;
+  const guess = predictGaze(model, latest.features);
+  if (!guess) return;
+  const p = filter.filter(guess, latest.time, smoothing);
+  const edge = 14 * r;
+  const x = Math.min(w - edge, Math.max(edge, p.x * w));
+  const y = Math.min(h - edge, Math.max(edge, p.y * h));
+  g.lineWidth = 2 * r;
+  g.beginPath();
+  g.arc(x, y, 11 * r, 0, Math.PI * 2);
+  if (!guessed) {
+    g.fillStyle = 'rgba(90, 160, 255, 0.9)';
+    g.strokeStyle = '#fff';
+    g.fill();
+  } else {
+    g.strokeStyle = 'rgba(90, 160, 255, 0.95)';
+    g.lineWidth = 3 * r;
+  }
+  g.stroke();
+}
+
+/** "Name: Value", as the menu's fields read. */
+function FieldLabel({ text }) {
+  const { name, value } = splitLabel(text);
+  return (
+    <span className="label">
+      <span className="name">{value ? `${name}:` : name}</span>
+      {value && <span className="value">{value}</span>}
+    </span>
+  );
+}
+
+/** A number in cm, typed: kept as typed while it's being typed, taken when it's a number in range. */
+function NumberField({ label, spec, value, onChange }) {
+  const [text, setText] = useState(String(value));
+  const [editing, setEditing] = useState(false);
+  const shown = editing ? text : String(value);
+  return (
+    <label className="menu-btn menu-number">
+      <FieldLabel text={label} />
+      <input
+        type="number"
+        min={spec.min}
+        max={spec.max}
+        step={spec.step}
+        value={shown}
+        onFocus={() => {
+          setText(String(value));
+          setEditing(true);
+        }}
+        onBlur={() => setEditing(false)}
+        onKeyDown={(e) => e.stopPropagation()}
+        onChange={(e) => {
+          setText(e.target.value);
+          const n = Number(e.target.value);
+          if (e.target.value !== '' && Number.isFinite(n) && n >= spec.min && n <= spec.max) onChange(n);
+        }}
+      />
+      <span className="unit">cm</span>
+    </label>
+  );
+}
+
+/** A slider, as the menu's: its label (name and value), then the track. */
+function SliderField({ label, spec, value, onChange, title }) {
+  return (
+    <label className="menu-btn menu-slider" title={title}>
+      <FieldLabel text={label} />
+      <input type="range" min={spec.min} max={spec.max} step={spec.step} value={value} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => onChange(Number(e.target.value))} />
+    </label>
   );
 }
 
@@ -333,7 +556,7 @@ function drawResult(g, result, w, h, r) {
 }
 
 /** The camera's picture, mirrored (as a mirror is), the eye points over it. */
-function drawPreview(c, tracker, latest) {
+function drawPreview(c, tracker, latest, guide) {
   if (!c) return;
   const g = c.getContext('2d');
   const v = tracker.video;
@@ -358,5 +581,62 @@ function drawPreview(c, tracker, latest) {
       g.fill();
     });
   }
+  if (guide) drawPlaceGuide(g, guide, latest, v.videoWidth, v.videoHeight, ox, oy, dw, dh);
   g.restore();
+}
+
+/**
+ * On the camera's picture (drawn mirrored, as `g` stands), where the head should be: a dashed oval the
+ * face's size there, green once in place; else an arrow from the eyes to it, and chevrons on the oval
+ * pointing out (come closer: the face should grow) or in (move back).
+ */
+function drawPlaceGuide(g, { target, check, ready }, latest, vw, vh, ox, oy, dw, dh) {
+  const t = targetInPicture(target, vw, vh);
+  const cx = ox + t.u * dw;
+  const cy = oy + t.v * dh;
+  const rx = t.ru * dw;
+  const ry = t.rv * dh;
+  const colour = ready || check?.ok ? '#4fd8a8' : '#ffc85a';
+  g.strokeStyle = colour;
+  g.lineWidth = 3;
+  g.setLineDash(ready ? [] : [10, 7]);
+  g.beginPath();
+  g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  g.stroke();
+  g.setLineDash([]);
+  if (!check || check.ok) return;
+  // the arrow: from between the eyes to the oval's middle
+  const eyes = latest.points.filter((_, i) => i % 5 === 2);
+  const ex = ox + (eyes.reduce((s, p) => s + p.x, 0) / eyes.length) * dw;
+  const ey = oy + (eyes.reduce((s, p) => s + p.y, 0) / eyes.length) * dh;
+  const len = Math.hypot(cx - ex, cy - ey);
+  if (len > 24) {
+    const ux = (cx - ex) / len;
+    const uy = (cy - ey) / len;
+    const tipX = cx - ux * 8;
+    const tipY = cy - uy * 8;
+    g.lineWidth = 5;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(ex, ey);
+    g.lineTo(tipX, tipY);
+    g.moveTo(tipX - ux * 20 - uy * 12, tipY - uy * 20 + ux * 12);
+    g.lineTo(tipX, tipY);
+    g.lineTo(tipX - ux * 20 + uy * 12, tipY - uy * 20 - ux * 12);
+    g.stroke();
+  }
+  // nearer or farther: chevrons round the oval
+  const out = check.moves.includes('closer') ? 1 : check.moves.includes('back') ? -1 : 0;
+  if (!out) return;
+  g.lineWidth = 4;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const bx = cx + dx * (rx + 14);
+    const by = cy + dy * (ry + 14);
+    const k = 10 * out;
+    g.beginPath();
+    g.moveTo(bx - dx * k - dy * 10, by - dy * k - dx * 10);
+    g.lineTo(bx + dx * k, by + dy * k);
+    g.lineTo(bx - dx * k + dy * 10, by - dy * k + dx * 10);
+    g.stroke();
+  }
 }

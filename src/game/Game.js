@@ -18,7 +18,12 @@
 // target hit before the end adds a bonus for the seconds left. Then 'done', with the result.
 // Paused while Options or the eye calibration is open.
 //
-// React (App.jsx) hears of it through subscribe(): a snapshot of the round, a few times a second.
+// XR (View Mode → XR: HMD Stereo): xr.js takes over the camera, the bow and the walking; the
+// round, the arrows and the world are the same. Accessibility → Handedness puts the bow in the
+// other hand there, and mirrors the bow on the screen.
+//
+// React (App.jsx) hears of it through subscribe(): a snapshot of the round, a few times a second;
+// 'xrStart', 'xrEnd' and 'xrMenu' (B or Y pressed in XR).
 
 import * as THREE from 'three';
 import { buildWorld } from './world.js';
@@ -28,6 +33,7 @@ import { Input } from './input.js';
 import { readPadPose, takeGyro } from './gyro.js';
 import { BODY as EDGE, CLEAR_BONUS_PER_SECOND, COUNTDOWN_SECONDS, FACE_HEIGHT, PATH_WIDTH, PRACTICE, courseById, isX, ringAt, shotPoints } from './course.js';
 import { playBeep, playEnd, playHit, playLoose, playScore, playWarn, startCreak } from '../sound.js';
+import { XRPlay } from './xr.js';
 
 const EYE_HEIGHT = 1.62;
 const BODY = 0.35; // the player's radius, against walls and trunks
@@ -95,8 +101,11 @@ export class Game {
     this.input = new Input(this.canvas);
     this.settings = {
       view: 'normal', stereoDepth: 1, stereoConvergence: 10, background: 'skybox', skybox: 'stars', solidColor: '#242424', vsync: true, aimSensitivity: 1, invertY: false,
-      gyroMode: 'off', gyroSensitivity: 1, eyeMode: 'off', sightPins: true, vibration: 1, gamepad: 'auto',
+      gyroMode: 'off', gyroSensitivity: 1, eyeSensitivity: 1, eyeMode: 'off', sightPins: true, vibration: 1, gamepad: 'auto',
+      handedness: 'right', xrResolution: 1,
     };
+    this.minPull = MIN_PULL;
+    this.xr = new XRPlay(this); // (the camera goes on its rig, at the world's origin outside XR)
     this.eyeSource = null;
     this.pausedBy = new Set();
     this.listeners = new Set();
@@ -113,6 +122,7 @@ export class Game {
     this.lastEmit = 0;
     this.lastSecond = null;
     this.raycaster = new THREE.Raycaster();
+    this.applyHandedness();
 
     this.onResize = () => this.resize();
     window.addEventListener('resize', this.onResize);
@@ -160,6 +170,7 @@ export class Game {
 
   dispose() {
     this.running = false;
+    this.xr.exit();
     this.renderer.setAnimationLoop(null);
     window.removeEventListener('resize', this.onResize);
     this.canvas.removeEventListener('click', this.onClick);
@@ -211,6 +222,7 @@ export class Game {
       result: r.result,
       locked: this.input.locked,
       paused: this.paused,
+      xr: this.xr.presenting,
     };
   }
 
@@ -221,7 +233,35 @@ export class Game {
     if (s.background !== before.background || s.skybox !== before.skybox || s.solidColor !== before.solidColor) this.world.setBackground(s);
     if (settings.vsync !== undefined && settings.vsync !== before.vsync) this.schedule();
     if (settings.view && settings.view !== before.view) this.resize();
+    if (s.handedness !== before.handedness) this.applyHandedness();
     this.input.padId = this.settings.gamepad;
+  }
+
+  /**
+   * The bow mirrored for a left-handed archer on the screen (held to the right); in XR, the bow
+   * hand's bow drawn with its arrow on the archer's side (the left of the riser for the right-handed).
+   */
+  applyHandedness() {
+    const left = this.settings.handedness === 'left';
+    const mirror = this.xr?.presenting ? (left ? 1 : -1) : left ? -1 : 1;
+    this.bow.group.scale.x = mirror;
+    if (this.xr) this.xr.plaque.mesh.scale.x = mirror; // (its text the right way round)
+  }
+
+  // --- XR ---
+
+  /** Into XR (needs the user's gesture: call it from a click). Rejects if the headset refuses. */
+  enterXR() {
+    return this.xr.enter(this.settings.xrResolution);
+  }
+
+  exitXR() {
+    this.xr.exit();
+  }
+
+  /** The XR panels: { menu, card } (menu.js panel shapes, or null), { onMenu, onCard } their presses, textSize. */
+  setXRPanels(panels) {
+    this.xr.setPanels(panels);
   }
 
   /** `fn()` → the gaze, { x, y } (shares of the view) or null. */
@@ -301,7 +341,7 @@ export class Game {
     this.renderer.setAnimationLoop(null);
     clearTimeout(this.timer);
     if (!this.running) return;
-    if (this.settings.vsync) this.renderer.setAnimationLoop(() => this.frame());
+    if (this.settings.vsync || this.xr?.presenting) this.renderer.setAnimationLoop(() => this.frame());
     else {
       const channel = new MessageChannel();
       const step = () => {
@@ -319,8 +359,17 @@ export class Game {
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
     this.update(dt);
-    this.render();
-    this.drawOverlay();
+    if (this.xr.presenting) {
+      this.renderer.render(this.scene, this.camera); // (the headset's two eyes; the bow's in the world there)
+      if (!this.overlayCleared) {
+        this.overlay.getContext('2d').clearRect(0, 0, this.overlay.width, this.overlay.height);
+        this.overlayCleared = true;
+      }
+    } else {
+      this.overlayCleared = false;
+      this.render();
+      this.drawOverlay();
+    }
     this.emitSnapshot();
   }
 
@@ -328,6 +377,7 @@ export class Game {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.size = { w, h };
+    if (this.xr?.presenting) return; // (the headset sizes its own picture)
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -341,6 +391,7 @@ export class Game {
   update(dt) {
     const r = this.round;
     const active = !this.paused && this.active;
+    const xr = this.xr.presenting;
     const zoom = this.camera.fov / FOV;
     const intent = this.input.read(dt, { sensitivity: this.settings.aimSensitivity, invertY: this.settings.invertY, drawn: this.bowState.raise > 0.5, zoom });
     const gyro = takeGyro(); // (always taken, so turns made while paused don't pile up)
@@ -366,11 +417,13 @@ export class Game {
         this.lastSecond = second;
         if (r.time <= 0) this.endRound(false);
       }
-      this.look(intent, gyro, dt);
-      this.walk(intent, dt);
-      this.updateBow(intent, dt, r.phase === 'playing' || r.phase === 'practice');
+      if (!xr) {
+        this.look(intent, gyro, dt);
+        this.walk(intent, dt);
+        this.updateBow(intent, dt, r.phase === 'playing' || r.phase === 'practice');
+      }
       if (r.phase === 'practice') r.clock += dt; // (the moving targets keep moving)
-    } else {
+    } else if (!xr) {
       // a round's result: the view drifts gently over the course
       if (r.phase === 'done') {
         this.player.yaw = (this.course.start.yaw ?? 0) * DEG + Math.sin(performance.now() / 9000) * 0.25;
@@ -378,26 +431,29 @@ export class Game {
       }
       this.updateBow({ draw: false, pull: false, source: 'mouse' }, dt, false);
     }
+    if (xr) this.xr.update(dt, active, active && (r.phase === 'playing' || r.phase === 'practice'));
     this.world.update(r.clock);
     this.scene.updateMatrixWorld();
     this.checkSight(dt);
     if (!this.paused) this.arrows.update(dt, this.world, (arrow, hit) => this.onArrowHit(arrow, hit));
     this.popups = this.popups.filter((p) => (p.age += dt) < 1.6);
 
-    // the camera, the bow in front of it, and the sun's shadows round the player
-    const sway = this.sway;
-    this.camera.position.set(this.player.pos.x, EYE_HEIGHT + this.player.pos.y, this.player.pos.z);
-    this.camera.rotation.set(this.player.pitch + sway.pitch * DEG, this.player.yaw + sway.yaw * DEG, 0);
-    const b = this.bowState;
-    const fov = FOV + (FOV_DRAWN - FOV) * b.raise * (0.35 + 0.65 * b.pull);
-    if (Math.abs(fov - this.camera.fov) > 0.01) {
-      this.camera.fov = fov;
-      this.camera.updateProjectionMatrix();
+    // the camera, the bow in front of it (in XR, the headset and xr.js place them), and the sun's shadows round the player
+    if (!xr) {
+      const sway = this.sway;
+      this.camera.position.set(this.player.pos.x, EYE_HEIGHT + this.player.pos.y, this.player.pos.z);
+      this.camera.rotation.set(this.player.pitch + sway.pitch * DEG, this.player.yaw + sway.yaw * DEG, 0);
+      const b = this.bowState;
+      const fov = FOV + (FOV_DRAWN - FOV) * b.raise * (0.35 + 0.65 * b.pull);
+      if (Math.abs(fov - this.camera.fov) > 0.01) {
+        this.camera.fov = fov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.updateMatrixWorld();
+      this.holder.position.copy(this.camera.position);
+      this.holder.quaternion.copy(this.camera.quaternion);
+      this.bow.update(b.raise, b.pull, b.nock <= 0 && r.phase !== 'done', b.kick);
     }
-    this.camera.updateMatrixWorld();
-    this.holder.position.copy(this.camera.position);
-    this.holder.quaternion.copy(this.camera.quaternion);
-    this.bow.update(b.raise, b.pull, b.nock <= 0 && r.phase !== 'done', b.kick);
     const sun = this.world.sun;
     sun.target.position.set(this.player.pos.x, 0, this.player.pos.z - 30);
     sun.position.copy(sun.target.position).add(new THREE.Vector3(-0.45, 0.62, 0.35).normalize().multiplyScalar(100));
@@ -440,11 +496,13 @@ export class Game {
     // Eye Aim → Steer: as a gyro would, the view turns toward where you look, at a rate in step
     // with how far off the middle that is. Keep looking at a target and it comes to the middle,
     // slowing as it nears (the gaze nears the middle with it). Past a small still patch, so the
-    // reticle can be held; quicker with the bow up.
-    if (this.settings.eyeMode === 'steer' && this.gaze) {
+    // reticle can be held; quicker with the bow up, and with Eye Turn Speed. While Drawn: only then.
+    const em = this.settings.eyeMode;
+    if ((em === 'steer' || (em === 'drawn' && drawn)) && this.gaze) {
       const DEAD = 0.06; // (a share of the half-view)
-      const SETTLE_S = drawn ? 0.45 : 0.7; // the time to close most (63%) of the gap
-      const MAX_RATE = 120 * DEG; // per second
+      const sens = this.settings.eyeSensitivity ?? 1;
+      const SETTLE_S = (drawn ? 0.45 : 0.7) / sens; // the time to close most (63%) of the gap
+      const MAX_RATE = 120 * DEG * sens; // per second
       const tanY = Math.tan((this.camera.fov * DEG) / 2);
       const tanX = tanY * this.camera.aspect;
       const mag = this.gaze.length();
@@ -460,15 +518,16 @@ export class Game {
     p.pitch = clamp(p.pitch, -80 * DEG, 80 * DEG);
   }
 
-  walk(intent, dt) {
+  /** Walks the player by `intent.move`, facing `yaw` (the view's, or in XR the head's), then out of whatever it walked into. */
+  walk(intent, dt, yaw = this.player.yaw) {
     const p = this.player;
     const { x, y } = intent.move;
     const len = Math.hypot(x, y);
     if (len > 0) {
       const speed = this.bowState.raise > 0.3 ? WALK_DRAWN : intent.run ? RUN : WALK;
       const s = (speed * dt * Math.min(1, len)) / len;
-      const sin = Math.sin(p.yaw);
-      const cos = Math.cos(p.yaw);
+      const sin = Math.sin(yaw);
+      const cos = Math.cos(yaw);
       p.pos.x += (x * cos - y * sin) * s;
       p.pos.z += (-x * sin - y * cos) * s;
     }
@@ -576,6 +635,7 @@ export class Game {
     this.bowState.full = 0;
     this.creak?.stop();
     this.creak = null;
+    if (this.xr) this.xr.draw.holding = false;
   }
 
   /** Looses the arrow at the current pull, through the aim point, a little off as the spread says. */
@@ -584,20 +644,30 @@ export class Game {
     const pull = b.pull;
     this.raycaster.setFromCamera(this.aim, this.camera);
     const dir = this.raycaster.ray.direction.clone();
-    // off by the spread: a random turn about a random line across the flight
+    const from = this.camera.position.clone().addScaledVector(dir, 0.3).add(new THREE.Vector3(0, -0.04, 0));
+    this.fire(from, dir, pull);
+    b.needRelease = true;
+    b.full = 0;
+    this.input.rumble(0.45 * pull * this.settings.vibration, 0.6 * this.settings.vibration, 90);
+    this.letDown();
+  }
+
+  /** XR: looses from `from` along `dir` (unit) at `pull` (xr.js has drawn it). */
+  looseXR(from, dir, pull) {
+    this.fire(from, dir.clone(), pull);
+  }
+
+  /** An arrow away: off by the spread (a random turn about a random line across the flight), the next nocked in a moment. */
+  fire(from, dir, pull) {
+    const b = this.bowState;
     const off = Math.abs(gauss()) * shotSpread(pull) * DEG;
     const across = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize().applyAxisAngle(dir, Math.random() * Math.PI * 2);
     dir.applyAxisAngle(across, off).normalize();
-    const from = this.camera.position.clone().addScaledVector(dir, 0.3).add(new THREE.Vector3(0, -0.04, 0));
     this.arrows.fire(from, dir.multiplyScalar(shotSpeed(pull)));
     this.round.arrows++;
     b.nock = NOCK_S;
-    b.needRelease = true;
     b.kick = 1;
-    b.full = 0;
     playLoose(pull);
-    this.input.rumble(0.45 * pull * this.settings.vibration, 0.6 * this.settings.vibration, 90);
-    this.letDown();
   }
 
   onArrowHit(arrow, hit) {
@@ -648,6 +718,7 @@ export class Game {
     this.popups.push({ at, text: `+${points}  ${name}`, sub: `${hit.distance.toFixed(0)} m`, colour, age: 0 });
     playScore(ring);
     this.input.rumble(0.3 * this.settings.vibration, 0.5 * this.settings.vibration, 70);
+    if (this.xr.presenting) this.xr.buzzHit();
     if (r.hits === this.world.targets.length) this.endRound(true);
     this.emitSnapshot(true);
   }
@@ -671,7 +742,7 @@ export class Game {
       xs: r.xs,
       longest: r.longest,
       timeLeft: r.time,
-      aim: [this.settings.gyroMode !== 'off' ? 'Gyro' : null, this.settings.eyeMode !== 'off' ? 'Eye' : null].filter(Boolean).join(', '),
+      aim: this.xr.presenting ? 'XR' : [this.settings.gyroMode !== 'off' ? 'Gyro' : null, this.settings.eyeMode !== 'off' ? 'Eye' : null].filter(Boolean).join(', '),
     };
     this.letDown();
     this.input.unlock();
@@ -685,7 +756,7 @@ export class Game {
   views() {
     const { w } = this.size;
     const view = this.settings.view;
-    if (view === 'normal') return [{ x: 0, width: w, camera: this.camera, squeeze: 1, ndcX: 1 }];
+    if (view !== 'sbs' && view !== 'sbsFull') return [{ x: 0, width: w, camera: this.camera, squeeze: 1, ndcX: 1 }]; // (Normal; an XR view drawn by the headset)
     const full = view === 'sbsFull';
     this.stereo.aspect = full ? 0.5 : 1;
     this.stereo.eyeSep = 0.064 * this.settings.stereoDepth;

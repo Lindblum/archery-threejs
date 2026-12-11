@@ -15,6 +15,8 @@
   --ui-icon: calc(20px * var(--text-scale)); /* every field icon, the corner toggles' too */
   --ui-radius: 8px;
   --ui-panel-radius: 12px;
+  --ui-well-bg: rgba(0, 0, 0, 0.22); /* readouts, logs, text boxes */
+  --ui-well-border: rgba(255, 255, 255, 0.16);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
@@ -465,6 +467,7 @@ kbd {
 .eye-wizard { position: fixed; inset: 0; z-index: 50; background: #0b0e16; cursor: none; }
 .eye-wizard .card { cursor: auto; }
 .eye-wizard-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.eye-wizard-gaze { pointer-events: none; z-index: 2; } /* the live gaze, over the card */
 /* the calibration's card: the panels' text sizes (threejs-ui), the camera's picture, the 3D map beneath */
 .eye-wizard-card {
   position: absolute;
@@ -475,13 +478,32 @@ kbd {
   gap: var(--ui-gap);
   font-size: calc(14px * var(--text-scale));
 }
-.eye-wizard-card h1 { font-size: calc(16px * var(--text-scale)); font-weight: 600; }
+.eye-wizard-card h1 { display: flex; align-items: center; gap: calc(var(--ui-pad-x) + 2px); font-size: calc(16px * var(--text-scale)); font-weight: 600; }
+.eye-wizard-card h1 .icon svg { width: var(--ui-icon); height: var(--ui-icon); }
+/* the display's size and the camera's place on it: two fields to a row, the menu's look */
+.eye-display { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(250px * var(--text-scale)), 1fr)); gap: var(--ui-gap); }
+.eye-display .menu-btn { cursor: default; }
+.menu-number input[type='number'] {
+  flex: none;
+  width: calc(64px * var(--text-scale));
+  margin: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--ui-well-border);
+  border-radius: calc(var(--ui-radius) - 2px);
+  background: var(--ui-well-bg);
+  color: var(--text);
+  font: inherit;
+  text-align: right;
+}
+.menu-number .unit { flex: none; color: var(--muted); }
 .eye-preview,
 .eye-map { display: block; width: auto; max-width: 100%; margin: 0 auto; border-radius: var(--ui-radius); background: #000; }
 .eye-preview { height: min(36dvh, 360px); aspect-ratio: 16 / 9; }
 .eye-map { width: 100%; height: min(30dvh, 300px); background: #05070d; border: 1px solid var(--ui-well-border); cursor: grab; touch-action: none; }
 .eye-map:active { cursor: grabbing; }
 .eye-face { text-align: center; color: var(--muted); font-size: calc(12.5px * var(--text-scale)); }
+.eye-face.move { color: #ffc85a; font-weight: 600; } /* which way to move the head */
+.eye-face.ok { color: #4fd8a8; }
 .eye-wizard-message { position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%); margin: 0; color: #ff9b8a; font-size: calc(14px * var(--text-scale)); }
 .eye-wizard .note { margin: 0; }
 

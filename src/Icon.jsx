@@ -171,7 +171,14 @@ const smoothing = drawn('M2.75 15.5l2.5-4 2 3 2-5M10.5 12c2.5 0 3-4 5.25-4s2.5 4
 // Gather Arrows: an arrow, its head up and right, its fletching below
 const arrow = drawn('M5 19 18.5 5.5M13.5 5h5.5v5.5M5 19l-.5-3.5M5 19l3.5.5M7.5 16.5 7 13.5M7.5 16.5l3 .5');
 
+// Handedness: a raised hand, its thumb to the left (the right hand, palm out); the left hand mirrored
+const HAND = 'M8 13V6a1.5 1.5 0 0 1 3 0v5M11 10.5V4.5a1.5 1.5 0 0 1 3 0v6M14 10.5V6a1.5 1.5 0 0 1 3 0v5.5M17 10a1.5 1.5 0 0 1 3 0v4a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.9-2.5L4.4 15.3a1.5 1.5 0 0 1 2.4-1.8L8 15';
+const handRight = drawn(HAND);
+const handLeft = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path transform="translate(24 0) scale(-1 1)" d="${HAND}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
 const ICONS = {
+  handRight,
+  handLeft,
   arrow,
   target,
   crosshair,

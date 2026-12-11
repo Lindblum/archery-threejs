@@ -1,4 +1,6 @@
-// What each input does here, for Options → Controls (controlsGuide.js draws it). No XR yet.
+// What each input does here, for Options → Controls (controlsGuide.js draws it). XR's by
+// Accessibility → Handedness: the bow hand and the drawing hand (the sticks stay put: the left
+// walks, the right turns).
 
 export const CONTROLS = {
   mk: {
@@ -29,5 +31,26 @@ export const CONTROLS = {
     start: 'Options',
     dpad: 'In Options: step;\n← / →: set a slider',
   },
-  xr: { left: {}, right: {} },
+  xr: xrControls('right'),
 };
+
+/** The XR controllers' labels, the drawing hand's being `handedness`'s. */
+function xrControls(handedness) {
+  const bowHand = {
+    'xr-standard-trigger': 'Pointing at a menu: press',
+  };
+  const drawHand = {
+    'xr-standard-trigger': 'At the string, hold: nock and draw\n(farther: faster, straighter)\nLet go: loose\nPointing at a menu: press',
+    'xr-standard-squeeze': 'At the string, hold: nock and draw\nLet go: loose',
+  };
+  const sticks = {
+    left: { 'xr-standard-thumbstick': 'Walk, where you face\nPointing at a menu: scroll', 'y-button': 'Options' },
+    right: { 'xr-standard-thumbstick': 'Left / right: turn\nPointing at a menu: scroll', 'b-button': 'Options' },
+  };
+  const drawSide = handedness === 'left' ? 'left' : 'right';
+  const side = (s) => ({ ...sticks[s], ...(s === drawSide ? drawHand : bowHand) });
+  return { left: side('left'), right: side('right') };
+}
+
+/** The controls, with XR's for `handedness` ('right' or 'left'). */
+export const controlsFor = (handedness = 'right') => ({ ...CONTROLS, xr: xrControls(handedness) });

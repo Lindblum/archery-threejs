@@ -1,35 +1,154 @@
 // The calibration's 3D awareness map: a wireframe of what Eye Aim believes about the room, drawn
-// on a 2D canvas, turned by the player (a drag, or the right stick). In the camera's own space
-// (cm; the camera at the origin looking along -z, y up, as MediaPipe's pose is given):
-//   - the screen: the rectangle the calibration's fit puts the view's corners at, on the camera's
-//     plane (z = 0); before a calibration, a guess (a 52 × 29 cm screen under the camera);
-//   - the camera: a small box, and its view as a frustum;
-//   - the head: an oval (three rings) at its place, turned by its pose;
+// on a 2D canvas. In the camera's own space (cm; the camera at the origin looking along -z, y up, x to
+// the player's left, as MediaPipe's pose is given):
+//   - the display: the rectangle the player describes (display.js), on the camera's plane (z = 0),
+//     its edges dragged to resize it; and, once calibrated, the window as the fit puts it, dashed;
+//   - the camera: a small box, and its view as a frustum; dragged, it moves on the display;
+//   - the head: an oval (three rings) at its place, turned by its pose; and, once calibrated, the
+//     zone it was in while calibrating, a dashed box (the head drawn amber when well out of it);
 //   - the eyes: a ring each, the pupil where the gaze points, and a sight line from each to where
-//     the gaze meets the screen's plane, with that point marked (and, on the screen, the view's
-//     place it maps to: the two agree when the screen's rectangle is the fit's).
+//     the gaze meets the display's plane, with that point marked.
+// The view stays put however the head moves: it looks at a fixed point (`target`, moved only by
+// panning), turned by a right drag or the right stick, panned by a left drag, zoomed by the wheel.
 
 import { gazeRay, screenToPlane } from './calibration.js';
+import { displayEdges, displayModel, displayPlane } from './display.js';
 
-const DEFAULT_GAIN = [2.5, 2.5];
-const DEFAULT_CENTER = [0.5, 0.02];
-// (the guessed screen: the view's share u, v to the plane; the camera on its top edge's middle)
-const GUESS = { w: 52, h: 29 };
-const guessPlane = (u, v) => ({ x: -(u - 0.5) * GUESS.w, y: -1 - v * GUESS.h });
 // where the eyes sit in the head (cm, the head's own axes: x across, y up, z forward), and their size
 const EYE_AT = [[-3.2, 3.2, 4], [3.2, 3.2, 4]];
 const EYE_R = 1.2;
 const HEAD = [7.5, 10.5, 9]; // (the oval's half-sizes)
+const NO_HEAD = [0, -12, -60]; // (where a head would be, when none is seen)
 const CAMERA_FOV = [62, 38]; // degrees across, up and down (a typical webcam's)
+const DIST = 170; // how far the view stands from its target (cm)
+const CAMERA_HANDLE = 1.6; // the camera box's half-size (cm)
 
-/** The view the map is seen from: turned by `yaw` and `pitch` (radians), dragged or stuck. */
-export const defaultMapView = () => ({ yaw: 0.55, pitch: 0.45 });
+/** The view the map is seen from: turned by `yaw` and `pitch` (radians), at `target` (cm), zoomed by `zoom`. */
+export const defaultMapView = () => ({ yaw: 0.55, pitch: 0.45, zoom: 1, target: [0, -14, -30] });
+export const MAP_ZOOM = { min: 0.4, max: 8 };
+
+/**
+ * The map's projection for a canvas `w` × `h` (in whatever pixels: the drawing's or the pointer's):
+ * `P(p)` a point in the camera's space to [x, y] (null behind the view); `onPlane(x, y)` the point of the
+ * camera's plane (z = 0) under a pixel (null if the view runs along the plane); `right`, `up`, the view's
+ * axes in the camera's space, and `scale`, pixels per cm at the target.
+ */
+export function mapProjection(w, h, view) {
+  const cy = Math.cos(view.yaw);
+  const sy = Math.sin(view.yaw);
+  const cp = Math.cos(view.pitch);
+  const sp = Math.sin(view.pitch);
+  const f = Math.min(w, h * 1.8) * (view.zoom ?? 1); // (zoomed as a lens would, the perspective kept)
+  const t = view.target;
+  const P = (p) => {
+    const x0 = p[0] - t[0];
+    const y0 = p[1] - t[1];
+    const z0 = p[2] - t[2];
+    const x1 = cy * x0 + sy * z0;
+    const z1 = -sy * x0 + cy * z0;
+    const y2 = cp * y0 - sp * z1;
+    const z2 = sp * y0 + cp * z1;
+    const d = DIST - z2;
+    if (d < 1) return null;
+    return [w / 2 + (f * x1) / d, h / 2 - (f * y2) / d];
+  };
+  /** The view's axes (x1, y2, z2) back into the camera's space (a direction). */
+  const unturn = ([x1, y2, z2]) => {
+    const y0 = cp * y2 + sp * z2;
+    const z1 = -sp * y2 + cp * z2;
+    return [cy * x1 - sy * z1, y0, sy * x1 + cy * z1];
+  };
+  const onPlane = (x, y) => {
+    const o = unturn([0, 0, DIST]).map((v, k) => v + t[k]);
+    const dir = unturn([(x - w / 2) / f, -(y - h / 2) / f, -1]);
+    if (Math.abs(dir[2]) < 1e-3) return null;
+    const k = -o[2] / dir[2];
+    if (k <= 0) return null;
+    return [o[0] + dir[0] * k, o[1] + dir[1] * k, 0];
+  };
+  return { P, onPlane, right: unturn([1, 0, 0]), up: unturn([0, 1, 0]), scale: f / DIST };
+}
+
+/** `view` panned by a drag of (dx, dy) pixels, on a canvas `w` × `h` (the same pixels). */
+export function panMapView(view, w, h, dx, dy) {
+  const { right, up, scale } = mapProjection(w, h, view);
+  view.target = view.target.map((v, k) => v - (right[k] * dx) / scale + (up[k] * dy) / scale);
+}
+
+/** `view` zoomed by a wheel's `deltaY` (in, rolled forward), about the pixel (x, y), within MAP_ZOOM. */
+export function zoomMapView(view, deltaY, w, h, x = w / 2, y = h / 2) {
+  const before = mapProjection(w, h, view);
+  view.zoom = Math.min(MAP_ZOOM.max, Math.max(MAP_ZOOM.min, (view.zoom ?? 1) * Math.exp(-deltaY * 0.0015)));
+  const after = mapProjection(w, h, view);
+  // (the point at the target's depth under the pointer stays under it)
+  const k = 1 / before.scale - 1 / after.scale;
+  view.target = view.target.map((v, i) => v + before.right[i] * (x - w / 2) * k - before.up[i] * (y - h / 2) * k);
+}
+
+/** The display's four corners in the camera's space, top left first (as the player sees it). */
+const displayCorners = (display) => {
+  const plane = displayPlane(display);
+  return [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => plane(u, v)).map((p) => [p.x, p.y, 0]);
+};
+
+/** Each draggable edge's two ends, in the camera's space: l, r, t, b (the player's left, right, top, bottom). */
+const edgeSegments = (display) => {
+  const [tl, tr, br, bl] = displayCorners(display);
+  return { t: [tl, tr], r: [tr, br], b: [br, bl], l: [bl, tl] };
+};
+
+/**
+ * What's under the pixel (x, y) of a canvas `w` × `h`: { camera: true }, { edges: ['l', 't'] } (an edge,
+ * or two at a corner), or null. Pixels as the pointer's.
+ */
+export function mapHit(w, h, view, display, x, y) {
+  const { P } = mapProjection(w, h, view);
+  const c = P([0, 0, 0]);
+  if (c && Math.hypot(c[0] - x, c[1] - y) < 12) return { camera: true };
+  const near = (a, b) => {
+    if (!a || !b) return Infinity;
+    const vx = b[0] - a[0];
+    const vy = b[1] - a[1];
+    const k = Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / (vx * vx + vy * vy || 1)));
+    return Math.hypot(a[0] + vx * k - x, a[1] + vy * k - y);
+  };
+  const edges = Object.entries(edgeSegments(display))
+    .filter(([, [a, b]]) => near(P(a), P(b)) < 8)
+    .map(([k]) => k);
+  return edges.length ? { edges } : null;
+}
+
+/** On the canvas, which way an edge runs: 'ew' (it's more upright, so it's dragged across) or 'ns'. */
+export function edgeCursor(w, h, view, display, edge) {
+  const { P } = mapProjection(w, h, view);
+  const [a, b] = edgeSegments(display)[edge].map(P);
+  if (!a || !b) return 'move';
+  return Math.abs(b[0] - a[0]) > Math.abs(b[1] - a[1]) ? 'ns' : 'ew';
+}
+
+/**
+ * The display after a drag in the camera's plane by `d` ([x, y], cm): of the camera ({ camera: true }:
+ * the camera moves on the display, so the display moves by -d against it), or of `edges` (each moved by d,
+ * the others staying; at least 10 × 5 cm). Unclamped otherwise: clean it (cleanDisplay) to keep.
+ */
+export function dragDisplay(display, hit, d) {
+  if (hit.camera) return { ...display, cameraX: display.cameraX - d[0], cameraY: display.cameraY + d[1] };
+  const e = displayEdges(display);
+  for (const k of hit.edges) {
+    if (k === 'l') e.l = Math.max(e.r + 10, e.l + d[0]);
+    if (k === 'r') e.r = Math.min(e.l - 10, e.r + d[0]);
+    if (k === 't') e.t = Math.max(e.b + 5, e.t + d[1]);
+    if (k === 'b') e.b = Math.min(e.t - 5, e.b + d[1]);
+  }
+  return { ...display, width: e.l - e.r, height: e.t - e.b, cameraX: (e.l + e.r) / 2, cameraY: -e.t };
+}
 
 /**
  * Draws the map onto `canvas` (sized to its box). `latest`: the tracker's last frame ({ face,
- * features }); `model`: a calibration or null (a guessed screen, the usual eye gain); `view`: { yaw, pitch }.
+ * features }); `model`: a calibration or null; `display`: the display (display.js); `view`: { yaw,
+ * pitch, zoom, target }; `hover`: what the pointer is on (as mapHit gives), lit.
  */
-export function drawAwarenessMap(canvas, latest, model, view) {
+export function drawAwarenessMap(canvas, latest, model, display, view, hover = null) {
   if (!canvas) return;
   const r = devicePixelRatio;
   const w = (canvas.width = Math.round(canvas.clientWidth * r));
@@ -38,36 +157,11 @@ export function drawAwarenessMap(canvas, latest, model, view) {
   g.fillStyle = '#05070d';
   g.fillRect(0, 0, w, h);
 
-  const plane = model ? (u, v) => screenToPlane(model, u, v) ?? guessPlane(u, v) : guessPlane;
-  const corners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => plane(u, v));
-  const screen = corners.map((p) => [p.x, p.y, 0]);
-  const ray = latest?.face ? gazeRay(latest.features, model?.center ?? DEFAULT_CENTER, model?.gain ?? DEFAULT_GAIN) : null;
-
-  // the map's middle: between the screen's and the head's (or where a head would be)
-  const sc = screen.reduce((a, p) => a.map((v, i) => v + p[i] / 4), [0, 0, 0]);
-  const head = ray?.origin ?? [0, -12, -60];
-  const mid = sc.map((v, i) => (v + head[i]) / 2);
-  const span = Math.max(40, Math.hypot(...sc.map((v, i) => v - head[i])) + 30);
-
-  const cy = Math.cos(view.yaw);
-  const sy = Math.sin(view.yaw);
-  const cp = Math.cos(view.pitch);
-  const sp = Math.sin(view.pitch);
-  const dist = span * 1.9;
-  const f = Math.min(w, h * 1.8);
-  /** A point in the camera's space onto the canvas: [x, y], or null behind the view. */
-  const P = (p) => {
-    const x0 = p[0] - mid[0];
-    const y0 = p[1] - mid[1];
-    const z0 = p[2] - mid[2];
-    const x1 = cy * x0 + sy * z0;
-    const z1 = -sy * x0 + cy * z0;
-    const y2 = cp * y0 - sp * z1;
-    const z2 = sp * y0 + cp * z1;
-    const d = dist - z2;
-    if (d < 1) return null;
-    return [w / 2 + (f * x1) / d, h / 2 - (f * y2) / d];
-  };
+  const screen = displayCorners(display);
+  const guess = displayModel(display);
+  const ray = latest?.face ? gazeRay(latest.features, (model ?? guess).center, (model ?? guess).gain) : null;
+  const head = ray?.origin ?? NO_HEAD;
+  const { P } = mapProjection(w, h, view);
   const line = (pts, colour, width = 1.5, closed = false, dash = null) => {
     const s = pts.map(P);
     if (s.some((q) => !q)) return;
@@ -102,16 +196,27 @@ export function drawAwarenessMap(canvas, latest, model, view) {
       return c.map((v, k) => v + a[k] * Math.cos(t) * ra + b[k] * Math.sin(t) * rb);
     });
 
-  // the camera's plane, faintly: a grid round the screen
-  for (let k = -3; k <= 3; k++) {
-    line([[sc[0] + k * 15, sc[1] - 45, 0], [sc[0] + k * 15, sc[1] + 45, 0]], 'rgba(255, 255, 255, 0.05)', 1);
-    line([[sc[0] - 45, sc[1] + k * 15, 0], [sc[0] + 45, sc[1] + k * 15, 0]], 'rgba(255, 255, 255, 0.05)', 1);
+  // the camera's plane, faintly: a grid about the camera (fixed, so resizing the display doesn't move it)
+  for (let k = -6; k <= 6; k++) {
+    line([[k * 15, -90, 0], [k * 15, 90, 0]], 'rgba(255, 255, 255, 0.05)', 1);
+    line([[-90, k * 15, 0], [90, k * 15, 0]], 'rgba(255, 255, 255, 0.05)', 1);
   }
 
-  // the screen, and its top-left corner marked (to tell which way round it is)
-  line(screen, model ? 'rgba(232, 236, 242, 0.9)' : 'rgba(232, 236, 242, 0.45)', 2, true, model ? null : [6, 4]);
+  // the display, its top-left corner marked (to tell which way round it is), the edge the pointer's on lit
+  line(screen, 'rgba(232, 236, 242, 0.85)', 2, true);
+  const segs = edgeSegments(display);
+  for (const k of hover?.edges ?? []) line(segs[k], '#5aa0ff', 4);
   dot(screen[0], 'rgba(232, 236, 242, 0.9)', 3);
-  label(screen[0], model ? 'screen (top left)' : 'screen (a guess, till calibrated)');
+  label(screen[0], `display ${display.width} × ${display.height} cm (top left)`);
+  // the window as the calibration's fit puts it
+  if (model) {
+    const win = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => screenToPlane(model, u, v));
+    if (win.every(Boolean)) {
+      const pts = win.map((p) => [p.x, p.y, 0]);
+      line(pts, 'rgba(90, 160, 255, 0.75)', 1.5, true, [6, 4]);
+      label(pts[3], 'window (calibrated)', 'rgba(156, 198, 255, 0.85)');
+    }
+  }
 
   // the camera: a small box at the origin, and its view
   const tx = Math.tan((CAMERA_FOV[0] * Math.PI) / 360);
@@ -120,9 +225,24 @@ export function drawAwarenessMap(canvas, latest, model, view) {
   const far = [[-tx, ty], [tx, ty], [tx, -ty], [-tx, -ty]].map(([x, y]) => [x * depth, y * depth, -depth]);
   for (const c of far) line([[0, 0, 0], c], 'rgba(255, 200, 90, 0.55)', 1);
   line(far, 'rgba(255, 200, 90, 0.55)', 1, true);
-  const b = 1.6;
-  line([[-b, b, 0], [b, b, 0], [b, -b, 0], [-b, -b, 0]], '#ffc85a', 2, true);
+  const b = CAMERA_HANDLE;
+  line([[-b, b, 0], [b, b, 0], [b, -b, 0], [-b, -b, 0]], hover?.camera ? '#fff' : '#ffc85a', hover?.camera ? 3 : 2, true);
   label([b, b, 0], 'camera', 'rgba(255, 200, 90, 0.9)');
+
+  // where the head was while calibrating: a box (a little padded), the head drawn amber when well out of it
+  const zone = model?.head;
+  let outside = false;
+  if (zone) {
+    const lo = zone.min.map((v) => v - 2);
+    const hi = zone.max.map((v) => v + 2);
+    const c = (i) => [i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]];
+    const colour = 'rgba(157, 123, 255, 0.4)';
+    for (const [a, b] of [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]) line([c(a), c(b)], colour, 1, false, [4, 4]);
+    label(c(7), 'calibrated head zone', 'rgba(190, 170, 255, 0.75)');
+    outside = Boolean(ray) && head.some((v, k) => v < lo[k] - 5 || v > hi[k] + 5);
+  }
+  const headColour = outside ? 'rgba(255, 200, 90, 0.9)' : 'rgba(157, 123, 255, 0.8)';
+  const headFaint = outside ? 'rgba(255, 200, 90, 0.5)' : 'rgba(157, 123, 255, 0.45)';
 
   if (!ray) {
     const q = P(head);
@@ -142,11 +262,11 @@ export function drawAwarenessMap(canvas, latest, model, view) {
   const ay = [R[3], R[4], R[5]];
   const az = [R[6], R[7], R[8]];
   const toWorld = (l) => head.map((v, k) => v + ax[k] * l[0] + ay[k] * l[1] + az[k] * l[2]);
-  line(ring(head, ax, ay, HEAD[0], HEAD[1]), 'rgba(157, 123, 255, 0.8)', 1.5, true);
-  line(ring(head, az, ay, HEAD[2], HEAD[1]), 'rgba(157, 123, 255, 0.45)', 1, true);
-  line(ring(head, ax, az, HEAD[0], HEAD[2]), 'rgba(157, 123, 255, 0.45)', 1, true);
-  line([toWorld([0, 0, HEAD[2]]), toWorld([0, 0, HEAD[2] + 6])], 'rgba(157, 123, 255, 0.8)', 1.5); // (its facing)
-  label(toWorld([HEAD[0], HEAD[1] * 0.6, 0]), 'head');
+  line(ring(head, ax, ay, HEAD[0], HEAD[1]), headColour, 1.5, true);
+  line(ring(head, az, ay, HEAD[2], HEAD[1]), headFaint, 1, true);
+  line(ring(head, ax, az, HEAD[0], HEAD[2]), headFaint, 1, true);
+  line([toWorld([0, 0, HEAD[2]]), toWorld([0, 0, HEAD[2] + 6])], headColour, 1.5); // (its facing)
+  label(toWorld([HEAD[0], HEAD[1] * 0.6, 0]), outside ? 'head (out of its zone)' : 'head');
 
   // where the gaze meets the camera's plane
   const t = ray.dir[2] > 1e-3 ? -head[2] / ray.dir[2] : null;
@@ -169,6 +289,6 @@ export function drawAwarenessMap(canvas, latest, model, view) {
       g.arc(q[0], q[1], 8 * r, 0, Math.PI * 2);
       g.stroke();
     }
-    label(hit, 'gaze on screen', '#9cc6ff');
+    label(hit, 'gaze on display', '#9cc6ff');
   }
 }

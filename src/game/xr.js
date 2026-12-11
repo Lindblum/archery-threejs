@@ -1,0 +1,550 @@
+// The game in a headset (View Mode → XR: HMD Stereo): a WebXR session on Game's renderer, the
+// camera on a rig at the player's place, the two controllers, the bow in the bow hand, the panels.
+//
+// The bow: held in the bow hand (the left; Accessibility → Handedness: Left puts it in the right),
+// pointing where that controller points. Bring the other hand to the string, hold its trigger or
+// grip (either) and the arrow's nocked; draw it back, the bow turning to point from the drawing
+// hand through its grip. The farther back, the faster and straighter it flies (full draw at
+// XR_FULL_DRAW). Let go of both to loose; let go before the least pull and it stays on the string.
+// Buzzes: nocking, drawing, full draw, loosing, and a hit.
+//
+// Walking: the left stick, where the head faces; the right stick, left / right, turns in steps
+// (about the head). The bounds and walls hold the head, not the rig. While a controller points at a
+// panel its stick scrolls the panel instead.
+//
+// The panels (xrPanel.js): Options (B or Y opens and closes it; it stands where you look), and the
+// result and leaderboard cards between rounds. A controller's trigger presses, drags a slider.
+// The round's clock and score sit on a plaque on the bow's lower limb, facing the archer; the
+// points a hit wins float up where it landed.
+
+import * as THREE from 'three';
+import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { XRPanel } from './xrPanel.js';
+import { parseSlide, slideEndId } from '../menu.js';
+import { startCreak, wakeSound } from '../sound.js';
+
+export const XR_FULL_DRAW = 0.55; // m the string comes back, past the brace, at full draw
+const BRACE = 0.06; // (the string at rest, from the arrow's rest)
+const NOCK_REACH = 0.2; // m from the string the drawing hand nocks
+const SNAP_TURN = 30; // degrees a turn of the right stick turns
+const MENU_DISTANCE = 0.65; // m before the eyes the Options panel stands
+const RAY_LENGTH = 3;
+const DEG = Math.PI / 180;
+
+const _v = new THREE.Vector3();
+const _w = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _m = new THREE.Matrix4();
+const _plane = new THREE.Plane();
+
+/** A canvas-textured plane: the bow's plaque, and the hits' points. */
+function textPlane(w, h, px) {
+  const canvas = document.createElement('canvas');
+  canvas.width = px;
+  canvas.height = Math.round((px * h) / w);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, toneMapped: false }));
+  return { canvas, texture, mesh };
+}
+
+export class XRPlay {
+  constructor(game) {
+    this.game = game;
+    const r = game.renderer;
+    r.xr.enabled = true;
+    this.rig = new THREE.Group(); // (at the player's place, turned to their yaw; the camera in it)
+    game.scene.add(this.rig);
+    this.rig.add(game.camera);
+    this.session = null;
+    this.raycaster = new THREE.Raycaster();
+    const factory = new XRControllerModelFactory();
+    const rayGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
+    this.hands = [0, 1].map((i) => {
+      const ray = r.xr.getController(i);
+      const grip = r.xr.getControllerGrip(i);
+      const model = factory.createControllerModel(grip);
+      grip.add(model);
+      const line = new THREE.Line(rayGeo, new THREE.LineBasicMaterial({ color: '#c8ccd4', transparent: true, opacity: 0.8, toneMapped: false }));
+      line.visible = false;
+      ray.add(line);
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.004, 12, 8), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
+      dot.visible = false;
+      this.rig.add(ray, grip, dot);
+      const hand = { i, ray, grip, model, line, dot, source: null, side: null, buttons: [], stickTurned: false, hover: null, drag: null };
+      ray.addEventListener('connected', (e) => {
+        hand.source = e.data;
+        hand.side = e.data.handedness;
+      });
+      ray.addEventListener('disconnected', () => {
+        hand.source = null;
+        hand.side = null;
+      });
+      ray.addEventListener('selectstart', () => this.onPress(hand));
+      ray.addEventListener('selectend', () => this.onRelease(hand));
+      return hand;
+    });
+
+    // the panels: Options, and a card (the result, the leaderboard)
+    this.menu = { panel: new XRPanel(), anchor: new THREE.Group(), onSelect: null, placed: false };
+    this.card = { panel: new XRPanel(), anchor: new THREE.Group(), onSelect: null, placed: false };
+    for (const p of [this.menu, this.card]) {
+      p.anchor.add(p.panel.group);
+      p.anchor.visible = false;
+      this.rig.add(p.anchor);
+    }
+    this.textScale = 1;
+
+    // the plaque on the bow: the round's clock and score
+    this.plaque = textPlane(0.15, 0.056, 512);
+    this.plaque.mesh.position.set(0, -0.25, 0.045);
+    this.plaque.mesh.rotation.x = -0.12;
+    this.plaqueText = '';
+    // the points won, floating up over the hits
+    this.popups = new Map();
+
+    this.draw = { holding: false, hand: null, pull: 0, metres: 0, lastBuzz: 0, full: false };
+  }
+
+  get presenting() {
+    return this.game.renderer.xr.isPresenting;
+  }
+
+  /** The hand holding the bow, and the drawing one (by Handedness), each or null. */
+  roles() {
+    const bowSide = this.game.settings.handedness === 'left' ? 'right' : 'left';
+    const bow = this.hands.find((h) => h.side === bowSide && h.source) ?? null;
+    const draw = this.hands.find((h) => h.side && h.side !== bowSide && h.source) ?? null;
+    return { bow, draw };
+  }
+
+  async enter(resolution) {
+    if (this.presenting || !navigator.xr) return;
+    const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
+    const r = this.game.renderer;
+    r.xr.setReferenceSpaceType('local-floor');
+    r.xr.setFramebufferScaleFactor(resolution);
+    await r.xr.setSession(session);
+    this.session = session;
+    session.addEventListener('selectstart', wakeSound);
+    session.addEventListener('squeezestart', wakeSound);
+    session.addEventListener('end', () => this.stopped(), { once: true });
+    this.started();
+    return session;
+  }
+
+  exit() {
+    this.session?.end().catch(() => {});
+  }
+
+  started() {
+    const g = this.game;
+    g.renderer.autoClear = true; // (one pass a frame in XR; windowed, the bow's drawn over a cleared depth)
+    // the bow off the view's scene, into the world (placed in the bow hand each frame)
+    g.scene.add(g.bow.group);
+    g.bow.group.add(this.plaque.mesh);
+    g.letDown();
+    this.draw.holding = false;
+    this.menu.placed = this.card.placed = false;
+    const p = g.player;
+    this.rig.position.set(p.pos.x, p.pos.y, p.pos.z);
+    this.rig.rotation.set(0, p.yaw, 0);
+    g.applyHandedness();
+    g.schedule();
+    g.emit('xrStart');
+  }
+
+  stopped() {
+    const g = this.game;
+    this.session = null;
+    g.renderer.autoClear = false;
+    // the bow back in the view's scene, in front of the camera
+    g.bow.group.remove(this.plaque.mesh);
+    g.holder.add(g.bow.group);
+    g.bow.group.position.set(0, 0, 0);
+    g.bow.group.quaternion.identity();
+    this.creakStop();
+    this.draw.holding = false;
+    for (const h of this.hands) {
+      h.line.visible = h.dot.visible = false;
+      h.drag = null;
+    }
+    for (const sprite of this.popups.values()) this.disposePopup(sprite);
+    this.popups.clear();
+    this.menu.anchor.visible = this.card.anchor.visible = false;
+    // the player where the head was, facing as it faced
+    const head = g.camera.getWorldPosition(_v);
+    const dir = g.camera.getWorldDirection(_w);
+    g.player.pos.set(head.x, this.rig.position.y, head.z);
+    g.player.yaw = Math.atan2(-dir.x, -dir.z);
+    g.player.pitch = 0;
+    this.rig.position.set(0, 0, 0);
+    this.rig.rotation.set(0, 0, 0);
+    g.camera.position.set(0, 0, 0);
+    g.camera.quaternion.identity();
+    g.applyHandedness();
+    g.schedule();
+    g.resize();
+    g.emit('xrEnd');
+  }
+
+  /** The panels' models (menu.js panel shapes, or null to hide), their press handlers, the text size. */
+  setPanels({ menu, card, onMenu, onCard, textSize }) {
+    this.menu.onSelect = onMenu;
+    this.card.onSelect = onCard;
+    this.textScale = textSize ?? 1;
+    for (const [p, model] of [
+      [this.menu, menu],
+      [this.card, card],
+    ]) {
+      p.panel.setModel(model);
+      if (!model) {
+        p.anchor.visible = false;
+        p.placed = false;
+      } else if (this.presenting) p.anchor.visible = true;
+      p.anchor.scale.setScalar(this.textScale);
+    }
+  }
+
+  /** A panel where the eyes look: before them, at their height, facing them. */
+  place(p) {
+    const cam = this.game.camera;
+    const head = cam.position; // (in the rig)
+    const dir = _v.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    dir.y = 0;
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
+    dir.normalize();
+    p.anchor.position.copy(head).addScaledVector(dir, MENU_DISTANCE);
+    p.anchor.position.y = head.y - 0.05;
+    p.anchor.lookAt(_w.copy(head).applyMatrix4(this.rig.matrixWorld));
+    p.placed = true;
+  }
+
+  /** The panel's group, placed at its top-left corner a little up and left of the anchor, so it's centred. */
+  centre(p) {
+    const { w } = p.panel.size;
+    p.panel.group.position.set(-w / 2, 0.16, 0);
+  }
+
+  // --- each frame ---
+
+  /** The frame's XR part (before the world updates): the sticks, the panels' rays, the bow. */
+  update(dt, active, canShoot) {
+    const g = this.game;
+    this.rig.updateMatrixWorld(true);
+    for (const p of [this.menu, this.card]) {
+      if (!p.panel.model) continue;
+      if (!p.placed) this.place(p);
+      this.centre(p);
+      p.anchor.visible = true;
+    }
+    this.pointPanels();
+    this.readButtons();
+    if (active) this.move(dt);
+    this.holdBow(dt, active && canShoot);
+    this.updatePlaque();
+    this.updatePopups(dt);
+  }
+
+  /** Each hand's ray against the visible panels: what it points at (lit), a slider dragged, the stick scrolling. */
+  pointPanels() {
+    const panels = [this.menu, this.card].filter((p) => p.anchor.visible && p.panel.model);
+    const any = panels.length > 0;
+    const hovered = new Map();
+    for (const h of this.hands) {
+      h.hover = null;
+      const tracked = h.source?.targetRayMode === 'tracked-pointer';
+      if (!tracked || !any || (this.draw.holding && h === this.draw.hand)) {
+        h.line.visible = h.dot.visible = false;
+        continue;
+      }
+      const origin = h.ray.getWorldPosition(_v);
+      const dir = _w.set(0, 0, -1).applyQuaternion(h.ray.getWorldQuaternion(_q)).normalize();
+      this.raycaster.set(origin, dir);
+      // a slider held: followed along the panel's plane, on it or off
+      if (h.drag) {
+        const { p, id } = h.drag;
+        _plane.setFromNormalAndCoplanarPoint(_v.set(0, 0, 1).transformDirection(p.panel.mesh.matrixWorld), p.panel.mesh.getWorldPosition(new THREE.Vector3()));
+        const at = this.raycaster.ray.intersectPlane(_plane, new THREE.Vector3());
+        if (at) {
+          const key = p.panel.slideAt(id, p.panel.canvasPoint(at).x);
+          if (key && key !== h.drag.last) {
+            h.drag.last = key;
+            p.onSelect?.(key);
+          }
+        }
+      }
+      let best = null;
+      for (const p of panels) {
+        const hit = this.raycaster.intersectObject(p.panel.mesh, false)[0];
+        if (hit && (!best || hit.distance < best.hit.distance)) best = { p, hit };
+      }
+      h.line.visible = true;
+      if (best) {
+        const key = best.p.panel.pick(best.p.panel.canvasPoint(best.hit.point));
+        h.hover = { p: best.p, key, point: best.hit.point.clone() };
+        h.line.scale.z = best.hit.distance / this.rig.scale.z;
+        h.dot.visible = true;
+        h.dot.position.copy(this.rig.worldToLocal(best.hit.point.clone()));
+        if (key) hovered.set(best.p, parseSlide(key)?.id ?? key);
+      } else {
+        h.line.scale.z = RAY_LENGTH;
+        h.dot.visible = false;
+      }
+      // its stick scrolls the panel it points at
+      const axes = h.source?.gamepad?.axes ?? [];
+      const sy = axes[3] ?? 0;
+      if (best && Math.abs(sy) > 0.2) best.p.panel.scrollBy(sy * 14);
+    }
+    for (const p of panels) p.panel.setHover(hovered.get(p) ?? null);
+  }
+
+  onPress(hand) {
+    wakeSound();
+    const h = hand.hover;
+    if (!h?.key) return;
+    const { p, key } = h;
+    this.buzz(hand, 0.3, 25);
+    if (p.panel.pressScroll(key, p.panel.canvasPoint(h.point).y)) return;
+    const slide = parseSlide(key);
+    if (slide) hand.drag = { p, id: slide.id, last: key };
+    p.onSelect?.(key);
+  }
+
+  onRelease(hand) {
+    if (!hand.drag) return;
+    const { p, id } = hand.drag;
+    hand.drag = null;
+    p.onSelect?.(slideEndId(id));
+  }
+
+  /** B or Y: Options, opened or closed (App hears it as 'xrMenu'). */
+  readButtons() {
+    for (const h of this.hands) {
+      const b = h.source?.gamepad?.buttons ?? [];
+      const now = b.map((x) => x?.pressed);
+      if (now[5] && !h.buttons[5]) this.game.emit('xrMenu');
+      h.buttons = now;
+    }
+  }
+
+  /** The sticks: the left walks (where the head faces), the right turns in steps; not one pointing at a panel. */
+  move(dt) {
+    const g = this.game;
+    const p = g.player;
+    const cam = g.camera;
+    const left = this.hands.find((h) => h.side === 'left' && h.source);
+    const right = this.hands.find((h) => h.side === 'right' && h.source);
+    const stick = (h) => {
+      if (!h || h.hover) return [0, 0];
+      const a = h.source.gamepad?.axes ?? [];
+      return [a[2] ?? 0, a[3] ?? 0];
+    };
+    // where the head is (the bounds hold it), and the way it faces
+    const head = cam.getWorldPosition(new THREE.Vector3());
+    const off = _v.copy(head).sub(this.rig.position);
+    off.y = 0;
+    p.pos.set(head.x, this.rig.position.y, head.z);
+    const dir = cam.getWorldDirection(_w);
+    const yaw = Math.atan2(-dir.x, -dir.z);
+    const [mx, my] = stick(left);
+    const dead = (v) => (Math.abs(v) < 0.15 ? 0 : v);
+    g.walk({ move: { x: dead(mx), y: -dead(my) }, run: false }, dt, yaw);
+    this.rig.position.set(p.pos.x - off.x, p.pos.y, p.pos.z - off.z);
+    // a step's turn, about the head
+    const [tx] = stick(right);
+    if (Math.abs(tx) > 0.7 && !right.stickTurned) {
+      right.stickTurned = true;
+      const before = head.clone();
+      p.yaw += (tx > 0 ? -SNAP_TURN : SNAP_TURN) * DEG;
+      this.rig.rotation.y = p.yaw;
+      this.rig.updateMatrixWorld(true);
+      const after = this.rig.localToWorld(cam.position.clone());
+      this.rig.position.x += before.x - after.x;
+      this.rig.position.z += before.z - after.z;
+    } else if (right && Math.abs(tx) < 0.3) right.stickTurned = false;
+    this.rig.updateMatrixWorld(true);
+  }
+
+  /** The bow in its hand, pointing as that controller points, or, drawn, from the drawing hand through it; nocking, drawing, loosing. */
+  holdBow(dt, canShoot) {
+    const g = this.game;
+    const bow = g.bow;
+    const { bow: bowHand, draw: drawHand } = this.roles();
+    for (const h of this.hands) h.model.visible = h !== bowHand; // (the bow stands for its controller)
+    bow.group.visible = Boolean(bowHand);
+    if (!bowHand) return;
+    const gripPos = bowHand.grip.getWorldPosition(new THREE.Vector3());
+    const rayQ = bowHand.ray.getWorldQuaternion(new THREE.Quaternion());
+    const d = this.draw;
+    const drawPos = drawHand ? drawHand.grip.getWorldPosition(new THREE.Vector3()) : null;
+    const holding = (h) => {
+      const b = h?.source?.gamepad?.buttons ?? [];
+      return Boolean(b[0]?.pressed || b[1]?.pressed);
+    };
+    // where the bow points: as its controller, or (drawn) from the drawing hand through the grip
+    if (d.holding && drawPos) {
+      const forward = _v.copy(gripPos).sub(drawPos).normalize();
+      const up = _w.set(0, 1, 0).applyQuaternion(rayQ);
+      up.addScaledVector(forward, -up.dot(forward)).normalize();
+      const xAxis = new THREE.Vector3().crossVectors(up, forward.clone().negate()).normalize();
+      _m.makeBasis(xAxis, up, forward.clone().negate());
+      bow.group.quaternion.setFromRotationMatrix(_m);
+    } else bow.group.quaternion.copy(rayQ);
+    bow.group.position.copy(gripPos);
+    bow.group.updateMatrixWorld(true);
+
+    const b = g.bowState;
+    const rest = bow.restWorld(new THREE.Vector3());
+    if (!d.holding) {
+      // nocking: the drawing hand at the string, its trigger or grip pressed
+      const nockAt = bow.nockWorld(new THREE.Vector3());
+      const pressed = holding(drawHand);
+      if (pressed && !d.wasPressed && drawPos && drawPos.distanceTo(nockAt) < NOCK_REACH && canShoot && b.nock <= 0 && !drawHand.hover) {
+        d.holding = true;
+        d.hand = drawHand;
+        d.full = false;
+        this.buzz(drawHand, 0.35, 30);
+      }
+      d.wasPressed = pressed;
+      b.pull = 0;
+      d.metres = 0;
+    } else {
+      const still = drawHand === d.hand && holding(drawHand) && canShoot;
+      if (drawPos) {
+        d.metres = Math.min(XR_FULL_DRAW + 0.1, Math.max(0, drawPos.distanceTo(rest) - BRACE));
+        const pull = Math.min(1, d.metres / XR_FULL_DRAW);
+        if (Math.abs(pull - d.lastBuzz) > 0.05) {
+          d.lastBuzz = pull;
+          this.buzz(drawHand, 0.05 + 0.15 * pull, 12);
+        }
+        if (pull >= 1 && !d.full) {
+          d.full = true;
+          this.buzz(drawHand, 0.4, 40);
+          this.buzz(bowHand, 0.25, 40);
+        } else if (pull < 0.95) d.full = false;
+        b.pull = pull;
+      }
+      if (!g.creak && b.pull > 0) g.creak = startCreak();
+      g.creak?.set(b.pull, still);
+      if (!still) {
+        d.holding = false;
+        d.wasPressed = holding(drawHand);
+        if (b.pull >= g.minPull && canShoot && drawPos) {
+          const dir = rest.clone().sub(drawPos).normalize();
+          g.looseXR(rest.clone().addScaledVector(dir, 0.05), dir, b.pull);
+          this.buzz(drawHand, 0.5, 40);
+          this.buzz(bowHand, 0.8, 70);
+        }
+        b.pull = 0;
+        d.metres = 0;
+        this.creakStop();
+      }
+    }
+    b.raise = d.holding ? 1 : 0; // (drawn: walking slows)
+    b.nock = Math.max(0, b.nock - dt);
+    b.kick = Math.max(0, b.kick - dt * 6);
+    bow.update(1, b.pull, b.nock <= 0 && g.round.phase !== 'done', b.kick, { xr: true, drawMetres: d.holding ? d.metres + BRACE : null });
+  }
+
+  creakStop() {
+    this.game.creak?.stop();
+    this.game.creak = null;
+  }
+
+  /** A pulse on `hand`'s controller, scaled by Vibration. */
+  buzz(hand, strength, ms) {
+    const k = this.game.settings.vibration ?? 1;
+    const act = hand?.source?.gamepad?.hapticActuators?.[0];
+    if (act && k > 0) act.pulse?.(Math.min(1, strength * k), ms)?.catch?.(() => {});
+  }
+
+  /** A hit buzzes the bow hand. */
+  buzzHit() {
+    this.buzz(this.roles().bow, 0.35, 60);
+  }
+
+  /** The plaque: the clock and score (a round), the countdown, or Practice. */
+  updatePlaque() {
+    const g = this.game;
+    const r = g.round;
+    const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const lines =
+      r.phase === 'countdown'
+        ? [`${Math.ceil(r.countdown)}`, g.course.name]
+        : r.phase === 'playing'
+          ? [`${clock(Math.ceil(r.time))}   ${r.score} pts`, `${r.hits} / ${g.world.targets.length} targets · ${r.arrows} arrows`]
+          : r.phase === 'practice'
+            ? ['Practice', 'B / Y: Options']
+            : [g.course.name, `${r.score} pts`];
+    const text = lines.join('|') + (r.phase === 'playing' && r.time <= 10 ? '!' : '');
+    if (text === this.plaqueText) return;
+    this.plaqueText = text;
+    const { canvas, texture } = this.plaque;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.beginPath();
+    ctx.roundRect(4, 4, w - 8, h - 8, 28);
+    ctx.fillStyle = 'rgba(12, 16, 28, 0.85)';
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = r.phase === 'playing' && r.time <= 10 ? '#ff7a66' : '#ffffff';
+    ctx.font = `700 ${r.phase === 'countdown' ? 96 : 64}px system-ui, sans-serif`;
+    ctx.fillText(lines[0], w / 2, h * 0.38);
+    ctx.fillStyle = 'rgba(232, 236, 246, 0.75)';
+    ctx.font = '500 38px system-ui, sans-serif';
+    ctx.fillText(lines[1], w / 2, h * 0.78);
+    texture.needsUpdate = true;
+  }
+
+  /** The game's popups (the points won) as planes facing the head, rising and fading. */
+  updatePopups() {
+    const g = this.game;
+    const head = g.camera.getWorldPosition(new THREE.Vector3());
+    for (const [popup, sprite] of this.popups) {
+      if (!g.popups.includes(popup)) {
+        this.disposePopup(sprite);
+        this.popups.delete(popup);
+      }
+    }
+    for (const popup of g.popups) {
+      let sprite = this.popups.get(popup);
+      if (!sprite) {
+        sprite = textPlane(1, 0.4, 512);
+        const ctx = sprite.canvas.getContext('2d');
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+        ctx.fillStyle = popup.colour;
+        ctx.font = '800 96px system-ui, sans-serif';
+        ctx.strokeText(popup.text, 256, popup.sub ? 80 : 102);
+        ctx.fillText(popup.text, 256, popup.sub ? 80 : 102);
+        if (popup.sub) {
+          ctx.font = '600 56px system-ui, sans-serif';
+          ctx.strokeText(popup.sub, 256, 165);
+          ctx.fillText(popup.sub, 256, 165);
+        }
+        sprite.texture.needsUpdate = true;
+        g.scene.add(sprite.mesh);
+        this.popups.set(popup, sprite);
+      }
+      const k = popup.age / 1.6;
+      const dist = head.distanceTo(popup.at);
+      sprite.mesh.position.copy(popup.at).addScaledVector(_v.set(0, 1, 0), dist * 0.04 * k);
+      sprite.mesh.scale.setScalar(Math.max(0.6, dist * 0.06));
+      sprite.mesh.lookAt(head);
+      sprite.mesh.material.opacity = 1 - k * k;
+    }
+  }
+
+  disposePopup(sprite) {
+    sprite.mesh.removeFromParent();
+    sprite.mesh.geometry.dispose();
+    sprite.mesh.material.dispose();
+    sprite.texture.dispose();
+  }
+}

@@ -5,5 +5,5 @@ Shared menu / UI conventions for our three.js projects (style, panels, icons, co
 
 Plain three.js game (src/game/) under a React menu shell taken from earth-threejs (Hud.jsx, menu.js, Icon.jsx, styles.css).
 Starts in Practice (phase 'practice'); Options → Game → Course starts a round of one of the courses in src/game/course.js (world.js rebuilds the scenery per course). Leaderboards are per course.
-No WebXR: the XR views are listed but disabled. Controls has its own settings (gamepad, gyro, eye aim) before the guide.
+XR (View Mode → XR: HMD Stereo, src/game/xr.js): the bow in the left hand, drawn by the right's trigger or grip (Accessibility → Handedness swaps them, and mirrors the bow windowed); Options and the result / leaderboard cards on canvas panels (src/game/xrPanel.js, ported from earth-threejs's XRMenuPanel.jsx) standing before you, B / Y opening Options. The phone XR views stay disabled. Controls has its own settings (gamepad, gyro, eye aim) before the guide, disabled in XR.
 Dev server: http://localhost:5178, preview: http://localhost:5278.

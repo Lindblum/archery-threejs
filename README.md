@@ -30,6 +30,19 @@ npm run preview    # the build, on http://localhost:5278
 Full draw takes just over a second: the reticle's ring turns green and the arrow flies at 82 m/s.
 Held past about 3.5 s, the aim wanders. **Sight Pins** (Options → Game) mark where to hold for 10–50 m.
 
+## XR
+
+In a WebXR headset (its browser, or a PC browser with one connected), Options → Display → View Mode →
+**XR: HMD Stereo**. The bow is in your left hand, pointing where it points. Bring your right hand to the
+string and hold its trigger or grip to nock an arrow, draw back (about 55 cm past the string's rest is
+full draw), and let go to loose; the bow points from your drawing hand through its grip. Accessibility →
+**Handedness: Left-Handed** swaps the hands (and mirrors the bow on the screen too).
+
+The left stick walks where you face, the right turns in 30° steps. B or Y opens Options, standing before
+you; point and pull the trigger to press, the stick to scroll. The clock and score are on a plaque on the
+bow's lower limb; the round's result and the leaderboards come up as panels. Gyro, eye and mouse aiming
+settings are disabled in XR, and the leaderboard marks XR rounds' aim as XR.
+
 ## Courses and scoring
 
 | Course | Time | Targets | Space |
@@ -50,10 +63,12 @@ adds 5 points per second left. Arrows stay where they land until a round starts 
   Controller** reads the pad over WebHID (Chrome / Edge on a computer): DualShock 4, DualSense, Switch
   Pro / Joy-Cons and PS4-style pads. Pads in XInput mode have no gyro to read. Rest bias is removed
   automatically.
-- **Eye Aim**: pick the **Eye Camera**; a 13-dot calibration (about 30 s) runs if none is saved for it.
+- **Eye Aim**: pick the **Eye Camera**; a 13-dot calibration (about 30 s) runs if none is saved for it,
+  after the camera's picture guides your head into place (the last calibration's place, or about 60 cm
+  out). The calibration keeps the zone your head moved in; the 3D map shows it, and the head amber when out of it.
   The gaze is fitted as eye angle plus head pose, so head movement after calibrating is followed. Under
   5% error is good, under 9% usable. In play the view turns toward where you look, faster the further
-  from centre; the arrow always flies where the bow points.
+  from centre (**Eye Turn Speed** sets how fast; **Eye Smoothing**, how steadily the gaze ring follows the eyes), always or only while drawn, as Gyro Aim; the arrow always flies where the bow points.
 
 Results and leaderboards record which assists a round used.
 

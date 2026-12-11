@@ -1,7 +1,8 @@
 // The bow in your hands (drawn over the world, in the camera's frame): a recurve, its limbs
 // bending and its string coming back as it's pulled, an arrow on it when one's nocked. Lowered
 // (at rest), it's held low and to the left, pointing down; raised, upright and ahead, a little
-// canted, the arrow along the line of sight.
+// canted, the arrow along the line of sight. In XR (xr.js) it's held in the hand instead: its grip
+// at the group's origin, the string drawn back as far as the drawing hand is.
 
 import * as THREE from 'three';
 
@@ -76,31 +77,42 @@ export class Bow {
     this.arrow.traverse((o) => (o.castShadow = false));
     this.bow.add(this.arrow);
     this.lastPull = -1;
+    this.lastNockZ = -1;
     this.lowered = { pos: new THREE.Vector3(-0.36, -0.62, -0.62), rot: new THREE.Euler(-0.35, 0.15, 1.0) };
     this.raised = { pos: new THREE.Vector3(-0.115, -0.085, -0.8), rot: new THREE.Euler(0, 0, 0.1) };
     this.update(0, 0, true);
   }
 
   /**
-   * `raise`: 0 (lowered) to 1 (up); `pull`: 0 to 1; `nocked`: an arrow on the string. Also returns
-   * nothing: it just poses the meshes.
+   * `raise`: 0 (lowered) to 1 (up); `pull`: 0 to 1; `nocked`: an arrow on the string. `opts`: { xr
+   * (held in the hand: the grip at the origin), drawMetres (the string this far back from the arrow's
+   * rest, as the drawing hand is; else as `pull` says) }. It just poses the meshes.
    */
-  update(raise, pull, nocked, kick = 0) {
-    const e = raise * raise * (3 - 2 * raise);
-    this.bow.position.lerpVectors(this.lowered.pos, this.raised.pos, e);
-    this.bow.position.z += kick * 0.05;
-    const a = this.lowered.rot;
-    const b = this.raised.rot;
-    this.bow.rotation.set(a.x + (b.x - a.x) * e - kick * 0.15, a.y + (b.y - a.y) * e, a.z + (b.z - a.z) * e);
-    if (Math.abs(pull - this.lastPull) > 1e-3) {
-      this.lastPull = pull;
-      for (const limb of this.limbs) {
-        limb.mesh.geometry.dispose();
-        limb.mesh.geometry = new THREE.TubeGeometry(limbCurve(limb.sign, pull), 16, 0.012, 6);
+  update(raise, pull, nocked, kick = 0, opts = {}) {
+    if (opts.xr) {
+      this.bow.position.set(0, 0.035, -0.012 + kick * 0.05);
+      this.bow.rotation.set(-kick * 0.15, 0, 0);
+    } else {
+      const e = raise * raise * (3 - 2 * raise);
+      this.bow.position.lerpVectors(this.lowered.pos, this.raised.pos, e);
+      this.bow.position.z += kick * 0.05;
+      const a = this.lowered.rot;
+      const b = this.raised.rot;
+      this.bow.rotation.set(a.x + (b.x - a.x) * e - kick * 0.15, a.y + (b.y - a.y) * e, a.z + (b.z - a.z) * e);
+    }
+    const topZ = limbCurve(1, pull).v3.z;
+    const nockZ = opts.drawMetres != null ? Math.max(topZ, opts.drawMetres) : topZ + pull * DRAW_LENGTH;
+    if (Math.abs(pull - this.lastPull) > 1e-3 || Math.abs(nockZ - this.lastNockZ) > 1e-3) {
+      if (Math.abs(pull - this.lastPull) > 1e-3) {
+        for (const limb of this.limbs) {
+          limb.mesh.geometry.dispose();
+          limb.mesh.geometry = new THREE.TubeGeometry(limbCurve(limb.sign, pull), 16, 0.012, 6);
+        }
       }
+      this.lastPull = pull;
+      this.lastNockZ = nockZ;
       const top = limbCurve(1, pull).v3;
       const bottom = limbCurve(-1, pull).v3;
-      const nockZ = top.z + pull * DRAW_LENGTH;
       const pos = this.string.geometry.attributes.position;
       pos.setXYZ(0, top.x, top.y, top.z);
       pos.setXYZ(1, 0.012, 0.022, nockZ);
@@ -110,5 +122,15 @@ export class Bow {
       this.arrow.position.set(0.012, 0.022, nockZ - ARROW_LENGTH);
     }
     this.arrow.visible = nocked;
+  }
+
+  /** The arrow's rest (where it leaves the bow), in the world. */
+  restWorld(v) {
+    return this.bow.localToWorld(v.set(0.012, 0.022, 0));
+  }
+
+  /** The string's middle at rest (where it's nocked), in the world. */
+  nockWorld(v) {
+    return this.bow.localToWorld(v.set(0.012, 0.022, limbCurve(1, 0).v3.z));
   }
 }

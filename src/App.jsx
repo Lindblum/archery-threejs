@@ -2,7 +2,9 @@
 // menu.js), the round's clock and score at the top (or Practice's note), the cards after a round
 // (the result and a name for the board, the leaderboards), and the eye-aim calibration
 // (eye/EyeWizard.jsx). It starts in Practice; Options → Game → Course starts a round. The settings are kept in
-// localStorage, as are the leaderboard and each camera's eye calibration.
+// localStorage, as are the leaderboard and each camera's eye calibration. In XR (View Mode → XR:
+// HMD Stereo) the game draws Options and the cards on panels of its own (game/xr.js), from the same
+// models; the aiming settings there are disabled, and the eye tracker and gyro are off.
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Hud, { useMenuKeys } from './Hud.jsx';
@@ -14,18 +16,20 @@ import { cardNav } from './game/input.js';
 import { gyroName, gyroSupported, requestGyro, restoreGyro, subscribeGyro } from './game/gyro.js';
 import { addToBoard, clearBoard, lastName, loadBoard, makesBoard } from './game/leaderboard.js';
 import { COURSES, PRACTICE, courseById } from './game/course.js';
-import { getLastInput, subscribeLastInput } from './controlsGuide.js';
+import { getLastInput, subscribeLastInput, watchXRInput } from './controlsGuide.js';
 import { initSound, playTick, setVolume } from './sound.js';
 import {
   AIM_SENSITIVITY,
   ALLOW_CAMERAS,
   EYE_SMOOTHING,
   GYRO_SENSITIVITY,
+  EYE_SENSITIVITY,
   MENU_TOGGLE,
   PICK_PREFIX,
   SOLID_BACKGROUND,
   parseColor,
   SCREEN_STEREO_VIEWS,
+  XR_VIEWS,
   STEREO_CONVERGENCE,
   STEREO_DEPTH,
   TEXT_SIZE,
@@ -50,6 +54,7 @@ const CALIBRATION_KEY = 'archery.eyeCalibration';
 const SLIDERS = {
   aimSensitivity: AIM_SENSITIVITY,
   gyroSensitivity: GYRO_SENSITIVITY,
+  eyeSensitivity: EYE_SENSITIVITY,
   eyeSmoothing: EYE_SMOOTHING,
   stereoDepth: STEREO_DEPTH,
   stereoConvergence: STEREO_CONVERGENCE,
@@ -71,10 +76,11 @@ const DEFAULTS = {
   solidColor: SOLID_BACKGROUND,
   vsync: true,
   controllerGuide: false,
+  handedness: 'right',
   ...Object.fromEntries(Object.entries(SLIDERS).map(([k, spec]) => [k, spec.default])),
 };
 const TOGGLES = ['sightPins', 'invertY', 'vsync'];
-const DROPDOWNS = { game: ['course'], controls: ['gamepad', 'gyroMode', 'camera'], display: ['view', 'background', 'skybox'] };
+const DROPDOWNS = { game: ['course'], controls: ['gamepad', 'gyroMode', 'camera', 'eyeMode'], display: ['view', 'background', 'skybox'] };
 const GROUPS = ['game', 'controls', 'display', 'accessibility'];
 
 function loadSettings() {
@@ -86,6 +92,7 @@ function loadSettings() {
   }
   const out = { ...DEFAULTS, ...saved };
   if (out.eyeMode === 'crosshair') out.eyeMode = 'steer'; // (Crosshair is gone: the eyes only turn the view)
+  if (XR_VIEWS.includes(out.view)) out.view = 'normal'; // (XR is entered by a press, not on load)
   for (const [k, spec] of Object.entries(SLIDERS)) out[k] = snapToSlider(spec, saved[k]);
   return out;
 }
@@ -157,6 +164,17 @@ export default function App() {
   const game = useRef(null);
   const tracker = useMemo(() => new EyeTracker(), []);
   const lockLostAt = useRef(0);
+  // XR: whether the headset's browser offers it, whether it's on, and why it wouldn't start
+  const [xrSupported, setXrSupported] = useState(false);
+  const [inXR, setInXR] = useState(false);
+  const [xrProblem, setXrProblem] = useState(null);
+  const viewAfterXR = useRef('normal');
+  useEffect(() => {
+    navigator.xr
+      ?.isSessionSupported('immersive-vr')
+      .then(setXrSupported)
+      .catch(() => setXrSupported(false));
+  }, []);
 
   const set = (patch) => setSettings((s) => ({ ...s, ...patch }));
   useEffect(() => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)), [settings]);
@@ -171,16 +189,29 @@ export default function App() {
   useEffect(() => {
     const g = new Game(container.current, overlay.current);
     game.current = g;
+    let unwatchXR = null;
     const off = g.subscribe((type, s) => {
       setSnap(s);
       if (type === 'lockLost') {
         lockLostAt.current = performance.now();
         setOpen(true);
-      }
+      } else if (type === 'xrStart') {
+        setInXR(true);
+        setXrProblem(null);
+        setSettings((st) => ({ ...st, view: 'hmd' }));
+        unwatchXR = watchXRInput(g.xr.session);
+      } else if (type === 'xrEnd') {
+        setInXR(false);
+        unwatchXR?.();
+        unwatchXR = null;
+        setSettings((st) => ({ ...st, view: viewAfterXR.current }));
+        viewAfterXR.current = 'normal';
+      } else if (type === 'xrMenu') selectRef.current(MENU_TOGGLE);
     });
     setSnap(g.snapshot());
     return () => {
       off();
+      unwatchXR?.();
       g.dispose();
       game.current = null;
     };
@@ -196,14 +227,17 @@ export default function App() {
       vsync: settings.vsync,
       aimSensitivity: settings.aimSensitivity,
       invertY: settings.invertY,
-      gyroMode: gyro ? settings.gyroMode : 'off',
+      gyroMode: gyro && !inXR ? settings.gyroMode : 'off',
       gyroSensitivity: settings.gyroSensitivity,
-      eyeMode: usableCalibration(calibrations[settings.camera]) ? settings.eyeMode : 'off',
+      eyeSensitivity: settings.eyeSensitivity,
+      eyeMode: usableCalibration(calibrations[settings.camera]) && !inXR ? settings.eyeMode : 'off',
       sightPins: settings.sightPins,
       vibration: settings.vibration,
       gamepad: settings.gamepad,
+      handedness: settings.handedness,
+      xrResolution: settings.xrResolution,
     });
-  }, [settings, gyro, calibrations]);
+  }, [settings, gyro, calibrations, inXR]);
   useEffect(() => {
     menuNav.open = open;
     game.current?.setPaused('menu', open);
@@ -233,7 +267,7 @@ export default function App() {
   // the eye tracker: on while calibrating, or while Eye Aim is on with a calibration for the camera
   // (one made before Eye Aim followed the head is set aside: it needs doing again)
   const calibration = usableCalibration(calibrations[settings.camera]) ? calibrations[settings.camera] : null;
-  const eyeOn = Boolean(settings.camera) && (wizard || (settings.eyeMode !== 'off' && calibration));
+  const eyeOn = Boolean(settings.camera) && !inXR && (wizard || (settings.eyeMode !== 'off' && calibration));
   useEffect(() => {
     if (eyeOn) tracker.start(settings.camera);
     else tracker.stop();
@@ -316,7 +350,8 @@ export default function App() {
   // the menu
   const env = useMemo(
     () => ({
-      views: availableViews({ headset: isPhoneOrHeadset() }),
+      views: availableViews({ headset: isPhoneOrHeadset(), xr: xrSupported }),
+      inXR,
       input,
       inRound: phase === 'playing' || phase === 'countdown',
       course,
@@ -326,7 +361,7 @@ export default function App() {
       cameraError: cameraProblem,
       eye: { calibrated: Boolean(calibration), error: calibration ? calibration.error * calibration.width : 0 },
     }),
-    [input, phase, course, pads, gyro, gyroStatus, cameras, cameraProblem, calibration],
+    [input, phase, course, pads, gyro, gyroStatus, cameras, cameraProblem, calibration, xrSupported, inXR],
   );
   const labelEnv = useMemo(() => ({ views: env.views }), [env.views]);
   const labels = useMemo(() => possibleLabels(labelEnv), [labelEnv]);
@@ -394,6 +429,21 @@ export default function App() {
         return;
       }
       setDropdowns((list) => list.filter((x) => x !== choice.id));
+      // the headset's view: into XR (this click the gesture it needs); another view: out of it
+      if (choice.id === 'view') {
+        if (choice.value === 'hmd') {
+          if (!inXR)
+            game.current
+              ?.enterXR()
+              .catch((e) => setXrProblem(e?.message || "The headset wouldn't start"));
+          return;
+        }
+        if (inXR) {
+          viewAfterXR.current = choice.value;
+          game.current?.exitXR();
+          return;
+        }
+      }
       if (choice.id === 'course') {
         startRound(choice.value);
         return;
@@ -411,12 +461,12 @@ export default function App() {
       return;
     }
     switch (id) {
+      case 'handedness':
+        set({ handedness: settings.handedness === 'left' ? 'right' : 'left' });
+        break;
       case 'leaderboard':
         setOpen(false);
         openBoard(course);
-        break;
-      case 'eyeMode':
-        set({ eyeMode: settings.eyeMode === 'off' ? 'steer' : 'off' });
         break;
       case 'gatherArrows':
         game.current?.gatherArrows();
@@ -482,6 +532,32 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [wizard, open, showBoard]);
 
+  // XR: Options and the cards on the game's own panels
+  const onCardSelect = (id) => {
+    if (id === 'card:save') saveScore();
+    else if (id === 'card:again') startRound();
+    else if (id === 'card:practice') toPractice();
+    else if (id === 'card:board') {
+      playTick();
+      openBoard(result?.course);
+    } else if (id === 'card:prev') stepBoard(-1);
+    else if (id === 'card:next') stepBoard(1);
+    else if (id === 'card:play') startRound(boardCourse);
+    else if (id === 'card:close') closeBoard();
+  };
+  const cardSelectRef = useRef(onCardSelect);
+  cardSelectRef.current = onCardSelect;
+  const xrCard = inXR && card ? xrCardPanel({ showBoard, boardCourse, board, saved, result, qualifies, name }) : null;
+  useEffect(() => {
+    game.current?.setXRPanels({
+      menu: inXR && open ? panels[0] : null,
+      card: xrCard,
+      onMenu: (id) => selectRef.current(id),
+      onCard: (id) => cardSelectRef.current(id),
+      textSize: settings.textSize,
+    });
+  });
+
   const sbs = SCREEN_STEREO_VIEWS.includes(settings.view) ? (settings.view === 'sbs' ? 'half' : 'full') : null;
   const playing = phase === 'playing' || phase === 'countdown';
   return (
@@ -526,6 +602,7 @@ export default function App() {
       )}
       {!wizard && trackerStatus === 'error' && eyeOn && <p className="toast">Eye Aim: {tracker.error}</p>}
       {cameraProblem && open && <p className="toast">Eye Camera: {cameraProblem}</p>}
+      {xrProblem && open && <p className="toast">XR: {xrProblem}</p>}
     </div>
   );
 }
@@ -666,6 +743,55 @@ function ResultCard({ result, qualifies, name, setName, onSave, onPlay, onPracti
       )}
     </div>
   );
+}
+
+/** XR: the result or the leaderboard as a panel (xrPanel.js): a title, a well of rows, buttons. */
+function xrCardPanel({ showBoard, boardCourse, board, saved, result, qualifies, name }) {
+  const toggle = { id: 'card:toggle', icon: 'trophy' };
+  if (showBoard) {
+    const rows = board.length
+      ? board.slice(0, 10).map((e, i) => [`${i + 1}. ${e.name}${e.date === saved?.date ? '  (you)' : ''}`, `${e.score} pts · ${e.hits} / ${e.total} · ${e.aim || 'no assist'}`])
+      : [['No rounds yet', 'kept on this device']];
+    return {
+      toggle,
+      title: `Leaderboard: ${courseById(boardCourse).name}`,
+      open: true,
+      minWidth: 900,
+      items: [
+        { id: 'card:well', well: rows },
+        { id: 'card:play', label: 'Play This Course', icon: 'play', primary: true },
+        { id: 'card:prev', label: '‹ Previous Course' },
+        { id: 'card:next', label: 'Next Course ›' },
+        { id: 'card:close', label: 'Back' },
+      ],
+    };
+  }
+  if (!result) return null;
+  const rows = [
+    ['Targets', `${result.hits} / ${result.total}`],
+    ['Arrows', `${result.arrows} (${Math.round(result.accuracy * 100)}% scored)`],
+    ['Tens', `${result.bullseyes}${result.xs ? ` (${result.xs} X)` : ''}`],
+    ['Longest', result.longest ? `${result.longest.toFixed(1)} m` : '–'],
+    ...(result.cleared ? [['Time bonus', `+${result.bonus} (${result.timeLeft.toFixed(1)} s left)`]] : []),
+  ];
+  const buttons = qualifies
+    ? [
+        { id: 'card:save', label: `Save Score as ${name.trim() || 'Archer'}`, icon: 'trophy', primary: true },
+        { id: 'card:practice', label: 'Practice', icon: 'target' },
+      ]
+    : [
+        { id: 'card:again', label: 'Play Again', icon: 'play', primary: true },
+        { id: 'card:practice', label: 'Practice', icon: 'target' },
+        { id: 'card:board', label: 'Leaderboard', icon: 'trophy' },
+      ];
+  return {
+    toggle,
+    title: `${result.courseName}: ${result.cleared ? 'cleared!' : "time's up"}`,
+    status: [`${result.score} points${qualifies ? ': a place on the leaderboard' : ''}`],
+    open: true,
+    minWidth: 760,
+    items: [{ id: 'card:well', well: rows }, ...buttons],
+  };
 }
 
 function BoardCard({ course, board, highlight, onPlay, onStep, onClose }) {
