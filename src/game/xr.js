@@ -494,7 +494,9 @@ export class XRPlay {
       turn = -Math.sign(tx) * t * t * SMOOTH_TURN * DEG * dt;
     }
     if (turn) {
-      const before = head.clone();
+      // (about where the head is now, after this frame's walk)
+      this.rig.updateMatrixWorld(true);
+      const before = this.rig.localToWorld(cam.position.clone());
       p.yaw += turn;
       this.rig.rotation.y = p.yaw;
       this.rig.updateMatrixWorld(true);

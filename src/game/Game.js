@@ -94,6 +94,11 @@ export class Game {
     this.pathLine.frustumCulled = false;
     this.pathLine.visible = false;
     this.scene.add(this.pathLine);
+    // (XR: a dot where it would land; windowed, drawOverlay draws one)
+    this.pathDot = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 10), new THREE.MeshBasicMaterial({ color: '#ffd166', transparent: true, opacity: 0.9, depthTest: false, toneMapped: false }));
+    this.pathDot.renderOrder = 2;
+    this.pathDot.visible = false;
+    this.scene.add(this.pathDot);
     this.pathShot = null; // XR: { from, dir, pull } while drawn (xr.js sets it each frame)
 
     // the bow, drawn over the world (its own scene, after the depth is cleared)
@@ -483,6 +488,7 @@ export class Game {
     }
     const line = this.pathLine;
     line.visible = !!shot && xr; // (windowed, drawOverlay draws it: the bow would hide it)
+    this.pathDot.visible = line.visible;
     this.pathPoints = null;
     if (!shot) return;
     const pos = line.geometry.attributes.position;
@@ -506,6 +512,12 @@ export class Game {
       if (hit) break;
     }
     line.geometry.setDrawRange(0, n);
+    if (n > 0) {
+      // the same size to the eye however far (about 0.7°)
+      this.pathDot.position.fromBufferAttribute(pos, n - 1);
+      this.pathDot.scale.setScalar(Math.max(0.5, (0.006 * this.pathDot.position.distanceTo(this.camera.position)) / 0.06));
+    }
+    this.pathDot.visible = xr && n > 0;
     if (!xr) this.pathPoints = Array.from({ length: n }, (_, i) => new THREE.Vector3().fromBufferAttribute(pos, i));
     pos.needsUpdate = true;
     line.computeLineDistances();
@@ -918,11 +930,11 @@ export class Game {
           g.moveTo(pts[0].x, pts[0].y);
           for (const q of pts.slice(1)) g.lineTo(q.x, q.y);
           g.stroke();
-          g.setLineDash([]);
           const end = pts[pts.length - 1];
+          g.fillStyle = 'rgba(255, 209, 102, 0.95)';
           g.beginPath();
-          g.arc(end.x, end.y, 5, 0, Math.PI * 2);
-          g.stroke();
+          g.arc(end.x, end.y, 4, 0, Math.PI * 2);
+          g.fill();
           g.restore();
         }
       }

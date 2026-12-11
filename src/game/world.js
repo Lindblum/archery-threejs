@@ -212,9 +212,12 @@ function makeTarget(def, index, faceTex, strawTex, start) {
     l.castShadow = true;
     group.add(l);
   }
-  const strut = new THREE.Mesh(leg, wood);
-  strut.position.set(0, 0.95, -0.45);
-  strut.rotation.x = -0.45;
+  // (from the ground behind, up to the boss's back above its middle)
+  const foot = new THREE.Vector2(-1.0, 0); // (z, y)
+  const top = new THREE.Vector2(-0.19, FACE_HEIGHT + 0.45);
+  const strut = new THREE.Mesh(new THREE.BoxGeometry(0.07, foot.distanceTo(top), 0.07), wood);
+  strut.position.set(0, (foot.y + top.y) / 2, (foot.x + top.x) / 2);
+  strut.rotation.x = Math.atan2(top.x - foot.x, top.y - foot.y);
   strut.castShadow = true;
   group.add(strut);
   // a raised target: its scaffold, from the ground to its foot
