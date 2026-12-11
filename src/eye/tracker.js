@@ -8,6 +8,7 @@
 // column) and its place (3, in cm from the camera, which looks along -z, y up). calibration.js
 // turns the eyes into a direction within the head, the head's pose into a ray, and the ray into a
 // point on the screen.
+import { depthScale, loadDisplay } from './display.js';
 
 const MODEL = `${import.meta.env.BASE_URL}models/face_landmarker.task`;
 // (the WebAssembly, served from the package: see vite.config.js)
@@ -69,10 +70,11 @@ export function cameraError(e) {
 
 /**
  * One camera, watched. `start(deviceId)` opens it and runs the landmarker on every frame; `latest`
- * is the last frame's { time, face, blink, features, points (the eye points, for drawing) }.
+ * is the last frame's { time, face, blink, features, points (the eye points, for drawing), outline (the face's ellipse) }.
  */
 export class EyeTracker {
   constructor() {
+    this.fov = loadDisplay().fov; // (the camera's diagonal field of view: setFov)
     this.video = document.createElement('video');
     this.video.muted = true;
     this.video.playsInline = true;
@@ -192,10 +194,26 @@ export class EyeTracker {
     const m = result.facialTransformationMatrixes?.[0]?.data;
     if (!m) return { time, face: false };
     const rotation = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
-    const place = [m[12], m[13], m[14]];
+    // MediaPipe places the head as if the camera saw 63° up and down; a narrower one shows the face
+    // bigger, so it's put too near: its distance scaled by the real field of view (across and up are
+    // right as they are: they scale with the distance and the narrower view alike)
+    const depth = depthScale(this.fov, w / h);
+    const place = [m[12], m[13], m[14] * depth];
+    // the face's outline in the picture: an ellipse from the forehead (10) to the chin (152), as wide
+    // as cheek (234) to cheek (454), turned with the head; centre in shares, radii in shares of the width
+    const [top, chin, cl, cr] = [10, 152, 234, 454].map(P);
+    const outline = {
+      x: (top.x + chin.x + cl.x + cr.x) / 4 / w,
+      y: (top.y + chin.y + cl.y + cr.y) / 4 / h,
+      rx: Math.hypot(cr.x - cl.x, cr.y - cl.y) / 2 / w,
+      ry: Math.hypot(chin.x - top.x, chin.y - top.y) / 2 / w,
+      angle: Math.atan2(chin.y - top.y, chin.x - top.x) - Math.PI / 2,
+      aspect: h / w,
+    };
     return {
       time,
       face: true,
+      outline,
       blink: open < BLINK,
       open,
       features: [ex, ey, ...rotation, ...place],

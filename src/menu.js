@@ -98,9 +98,9 @@ export const PICK_PREFIX = 'pick:';
 export const AIM_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.05, default: 1 });
 export const GYRO_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.25, default: 1 });
 /** Controls → Eye Turn Speed: how fast the view turns toward where you look (1: as it did). */
-export const EYE_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.25, default: 1 });
+export const EYE_SENSITIVITY = Object.freeze({ min: 0.05, max: 2, step: 0.05, default: 1 });
 /** Controls → Eye Smoothing: how much the gaze is steadied (more: steadier, slower to follow). */
-export const EYE_SMOOTHING = Object.freeze({ min: 0, max: 0.9, step: 0.1, default: 0.5 });
+export const EYE_SMOOTHING = Object.freeze({ min: 0, max: 0.95, step: 0.05, default: 0.5 });
 
 /** Accessibility → Volume, Vibration, Text Size (threejs-ui). */
 export const VOLUME = Object.freeze({ min: 0, max: 1, step: 0.1, default: 1 });
@@ -314,7 +314,7 @@ function settingsById(state, env) {
       label: eye.calibrated ? `Calibrate Eye Aim: ±${Math.round(eye.error)} px` : 'Calibrate Eye Aim: Not Yet',
       icon: 'calibrate',
       disabled: camera < 0,
-      title: camera < 0 ? 'Choose an Eye Camera first' : 'Look at red dots round the screen until the game has learned where you look (about 30 s)',
+      title: camera < 0 ? 'Choose an Eye Camera first' : 'Look at red dots round the screen until the game has learned where you look (about 10 s). Key: C',
     },
     {
       id: 'eyeMode',

@@ -12,11 +12,25 @@
 
 const KEY = 'archery.eyeDisplay';
 
-export const DISPLAY_DEFAULT = Object.freeze({ width: 52, height: 29, cameraX: 0, cameraY: 1 }); // (a 24″ monitor, the camera on top)
+export const DISPLAY_DEFAULT = Object.freeze({ width: 52, height: 29, cameraX: 0, cameraY: 1, fov: 78 }); // (a 24″ monitor, the camera on top; a usual webcam's field of view)
 export const DISPLAY_WIDTH = Object.freeze({ min: 10, max: 200, step: 0.5 });
 export const DISPLAY_HEIGHT = Object.freeze({ min: 5, max: 150, step: 0.5 });
 export const CAMERA_X = Object.freeze({ min: -80, max: 80, step: 0.5 });
 export const CAMERA_Y = Object.freeze({ min: -80, max: 20, step: 0.5 });
+/** The camera's field of view, corner to corner (degrees), as webcams' specifications give it. */
+export const CAMERA_FOV = Object.freeze({ min: 30, max: 120, step: 1 });
+
+/**
+ * How much farther the head is than MediaPipe makes it, for diagonal `fov` and `aspect`: it places the
+ * head as if the camera saw 63° up and down, and a narrower one shows the face bigger (so nearer).
+ */
+export const depthScale = (fov, aspect = 16 / 9) => Math.tan((63 * Math.PI) / 360) / fovTangents(fov, aspect).ty;
+
+/** The tangents of half the camera's field of view across and up / down, for diagonal `fov` (degrees) and a picture `aspect` (width / height). */
+export function fovTangents(fov, aspect = 16 / 9) {
+  const t = Math.tan((fov * Math.PI) / 360) / Math.hypot(aspect, 1);
+  return { tx: t * aspect, ty: t };
+}
 
 const clamp = (spec, v) => Math.min(spec.max, Math.max(spec.min, v));
 const tenth = (v) => Math.round(v * 10) / 10;
@@ -29,6 +43,7 @@ export function cleanDisplay(d) {
     height: tenth(clamp(DISPLAY_HEIGHT, n('height'))),
     cameraX: tenth(clamp(CAMERA_X, n('cameraX'))),
     cameraY: tenth(clamp(CAMERA_Y, n('cameraY'))),
+    fov: Math.round(clamp(CAMERA_FOV, n('fov'))),
   };
 }
 

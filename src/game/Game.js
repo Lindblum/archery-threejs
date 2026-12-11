@@ -116,6 +116,7 @@ export class Game {
     this.sway = { t: 0, yaw: 0, pitch: 0 };
     this.aim = new THREE.Vector2(0, 0); // where the arrow goes, in the view (normalised device coordinates)
     this.gaze = null; // where the eyes look, in the same, or null
+    this.eyeCenter = new THREE.Vector2(); // (the gaze taken as the middle: set by recentring)
     this.popups = [];
     this.round = this.freshRound('practice');
     this.creak = null;
@@ -267,6 +268,7 @@ export class Game {
   /** `fn()` → the gaze, { x, y } (shares of the view) or null. */
   setEyeSource(fn) {
     this.eyeSource = fn;
+    this.eyeCenter.set(0, 0); // (a new calibration: its own middle)
   }
 
   /** Paused while any reason is set ('menu', 'wizard', …). */
@@ -396,7 +398,8 @@ export class Game {
     const intent = this.input.read(dt, { sensitivity: this.settings.aimSensitivity, invertY: this.settings.invertY, drawn: this.bowState.raise > 0.5, zoom });
     const gyro = takeGyro(); // (always taken, so turns made while paused don't pile up)
     if (intent.pad) readPadPose(intent.pad, dt);
-    this.updateGaze();
+    this.updateGaze(intent.recenter && active && !xr);
+    if (intent.recenter && active && !xr) this.recenter();
 
     if (active) {
       // the clock
@@ -475,12 +478,22 @@ export class Game {
     }
   }
 
-  /** Where the eyes look now (Eye Aim on), in the view's device coordinates. */
-  updateGaze() {
+  /**
+   * Where the eyes look now (Eye Aim on), in the view's device coordinates, less `eyeCenter`.
+   * `recenter`: where they look now becomes the middle (the view stops turning toward it).
+   */
+  updateGaze(recenter = false) {
     const mode = this.settings.eyeMode;
     const g = mode !== 'off' ? this.eyeSource?.() : null;
-    this.gaze = g ? new THREE.Vector2(clamp(g.x, 0, 1) * 2 - 1, 1 - clamp(g.y, 0, 1) * 2) : null;
+    const raw = g ? new THREE.Vector2(clamp(g.x, 0, 1) * 2 - 1, 1 - clamp(g.y, 0, 1) * 2) : null;
+    if (raw && recenter) this.eyeCenter.copy(raw);
+    this.gaze = raw && raw.sub(this.eyeCenter).clampScalar(-1, 1);
     this.aim.set(0, 0); // (the bow's aim: the eyes only turn the view, see look)
+  }
+
+  /** R3 or the right button (not drawing): Gyro Aim's view levelled (its tilt drifts); Eye Aim's middle set by updateGaze. */
+  recenter() {
+    if (this.settings.gyroMode !== 'off') this.player.pitch = 0;
   }
 
   look(intent, gyro, dt) {

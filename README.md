@@ -66,12 +66,16 @@ adds 5 points per second left. Arrows stay where they land until a round starts 
   Controller** reads the pad over WebHID (Chrome / Edge on a computer): DualShock 4, DualSense, Switch
   Pro / Joy-Cons and PS4-style pads. Pads in XInput mode have no gyro to read. Rest bias is removed
   automatically.
-- **Eye Aim**: pick the **Eye Camera**; a 13-dot calibration (about 30 s) runs if none is saved for it,
-  after the camera's picture guides your head into place (the last calibration's place, or about 60 cm
-  out). The calibration keeps the zone your head moved in; the 3D map shows it, and the head amber when out of it.
+- **Eye Aim**: pick the **Eye Camera**; a 5-dot calibration (the middle and the corners, about 10 s) runs if
+  none is saved for it (**C** opens it any time). Sit as you'll play: the camera's picture asks you to move only
+  when too near, too far or at its edge, and **Set Face Position** (or R3, or a right click on the picture) keeps
+  your place as a dotted oval. **Camera FoV** (corner to corner) corrects the head's distance. The calibration
+  keeps the zone your head moved in; the head is drawn green in range, red when out of it.
   The gaze is fitted as eye angle plus head pose, so head movement after calibrating is followed. Under
   5% error is good, under 9% usable. In play the view turns toward where you look, faster the further
   from centre (**Eye Turn Speed** sets how fast; **Eye Smoothing**, how steadily the gaze ring follows the eyes), always or only while drawn, as Gyro Aim; the arrow always flies where the bow points.
+  **R3** or the **right mouse button** (when not drawing) recentres: where you look now becomes the middle,
+  and with Gyro Aim on the view levels.
 
 Results and leaderboards record which assists a round used.
 

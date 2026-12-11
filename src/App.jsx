@@ -288,9 +288,10 @@ export default function App() {
       if (l.face && !l.blink) {
         if (l.time !== last?.time) {
           const guess = predictGaze(calibration, l.features);
-          if (guess) last = { time: l.time, p: filter.filter(guess, l.time, smoothing.current) };
+          const p = guess && filter.filter(guess, l.time, smoothing.current);
+          if (p) last = { time: l.time, p };
         }
-      }
+      } else if (l.face) filter.blinked(l.time);
       return last && now - last.time < 400 ? last.p : null;
     });
   }, [calibration, tracker]);
@@ -535,6 +536,11 @@ export default function App() {
       } else if (e.code === 'Space' && cardNav.primary && !open) {
         e.preventDefault();
         cardNav.primary();
+      } else if (e.code === 'KeyC' && !inXR && settings.camera) {
+        // C: Calibrate Eye Aim
+        e.preventDefault();
+        setOpen(false);
+        setWizard(true);
       } else if (e.code === 'KeyP' && cardNav.tertiary && !open) {
         e.preventDefault();
         cardNav.tertiary();
@@ -545,7 +551,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [wizard, open, showBoard]);
+  }, [wizard, open, showBoard, inXR, settings.camera]);
 
   // XR: Options and the cards on the game's own panels
   const onCardSelect = (id) => {
@@ -605,6 +611,8 @@ export default function App() {
         <EyeWizard
           tracker={tracker}
           smoothing={settings.eyeSmoothing}
+          turnSpeed={settings.eyeSensitivity}
+          onSetting={set}
           previous={calibration}
           onCancel={() => setWizard(false)}
           onDone={(model) => {

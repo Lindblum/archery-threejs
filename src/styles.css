@@ -471,17 +471,22 @@ kbd {
 /* the calibration's card: the panels' text sizes (threejs-ui), the camera's picture, the 3D map beneath */
 .eye-wizard-card {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: min(calc(680px * var(--text-scale)), calc(100vw - 24px));
+  inset: 12px; /* (the whole window) */
+  width: auto;
+  max-height: none;
   gap: var(--ui-gap);
   font-size: calc(14px * var(--text-scale));
 }
 .eye-wizard-card h1 { display: flex; align-items: center; gap: calc(var(--ui-pad-x) + 2px); font-size: calc(16px * var(--text-scale)); font-weight: 600; }
 .eye-wizard-card h1 .icon svg { width: var(--ui-icon); height: var(--ui-icon); }
 /* the display's size and the camera's place on it: two fields to a row, the menu's look */
-.eye-display { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(250px * var(--text-scale)), 1fr)); gap: var(--ui-gap); }
+.eye-display { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ui-gap); }
+/* a row of them, three to a row, each as wide (the last row's third cell is left blank): Display Width, Height,
+   Set Face Position; the camera's three; the eyes' two. One column when narrow. */
+.eye-row { display: contents; }
+@media (max-width: 640px) {
+  .eye-display { grid-template-columns: minmax(0, 1fr); }
+}
 .eye-display .menu-btn { cursor: default; }
 .menu-number input[type='number'] {
   flex: none;
@@ -496,10 +501,23 @@ kbd {
   text-align: right;
 }
 .menu-number .unit { flex: none; color: var(--muted); }
+/* the camera's picture and the map, side by side where they fit; each resized by its bottom-right corner (kept) */
+.eye-views { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: var(--ui-gap); }
+.eye-pane {
+  flex: 0 0 auto;
+  width: calc(50% - var(--ui-gap) / 2);
+  height: min(48dvh, 560px);
+  min-width: 200px;
+  min-height: 120px;
+  max-width: 100%;
+  resize: both;
+  overflow: hidden;
+  border-radius: var(--ui-radius);
+}
+.eye-pane.keep-aspect { height: auto; aspect-ratio: 16 / 9; } /* (the camera's own, set from the video) */
 .eye-preview,
-.eye-map { display: block; width: auto; max-width: 100%; margin: 0 auto; border-radius: var(--ui-radius); background: #000; }
-.eye-preview { height: min(36dvh, 360px); aspect-ratio: 16 / 9; }
-.eye-map { width: 100%; height: min(30dvh, 300px); background: #05070d; border: 1px solid var(--ui-well-border); cursor: grab; touch-action: none; }
+.eye-map { display: block; width: 100%; height: 100%; border-radius: var(--ui-radius); background: #000; }
+.eye-map { background: #05070d; border: 1px solid var(--ui-well-border); cursor: grab; touch-action: none; }
 .eye-map:active { cursor: grabbing; }
 .eye-face { text-align: center; color: var(--muted); font-size: calc(12.5px * var(--text-scale)); }
 .eye-face.move { color: #ffc85a; font-weight: 600; } /* which way to move the head */

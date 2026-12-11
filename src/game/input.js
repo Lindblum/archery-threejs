@@ -27,6 +27,7 @@ const L2 = 6;
 const R2 = 7;
 const START = 9;
 const L3 = 10;
+const R3 = 11;
 const UP = 12;
 const DOWN = 13;
 const LEFT = 14;
@@ -75,6 +76,7 @@ export class Input {
         this.mouse.blocked = false;
       }
       if (e.button === 2 && this.mouse.left) this.mouse.blocked = true;
+      else if (e.button === 2) this.mouse.recenter = true; // (not drawing: recentre Gyro / Eye Aim)
     };
     this.onUp = (e) => {
       if (e.button === 0) {
@@ -157,6 +159,7 @@ export class Input {
       draw: this.mouse.left && !this.mouse.blocked,
       pull: this.mouse.left && !this.mouse.blocked,
       cancel: this.mouse.blocked, // (the right button: let down, no shot)
+      recenter: Boolean(this.mouse.recenter), // (the right button, not drawing; or R3)
       source: 'mouse',
       pad,
     };
@@ -165,6 +168,7 @@ export class Input {
     intent.look.yaw -= this.mouse.dx * mouseScale;
     intent.look.pitch -= this.mouse.dy * mouseScale * invert;
     this.mouse.dx = this.mouse.dy = 0;
+    this.mouse.recenter = false;
     if (!pad) {
       this.padWas = [];
       return intent;
@@ -192,6 +196,7 @@ export class Input {
       intent.move.y = my;
     }
     if (pressed[L3]) intent.run = true;
+    if (down(R3)) intent.recenter = true;
     // the right stick: a curve, for fine aim near the middle; slower with the bow up
     const curve = (v) => Math.sign(v) * Math.abs(v) ** 1.8;
     const slow = opts.drawn ? 0.45 : 1;

@@ -23,12 +23,10 @@ const GAINS = [1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 4];
 const USUAL_GAIN = 2.5;
 
 /** The calibration's points, as shares of the view: a 3 × 3 grid near the edges, and four between. */
+// the dots (shares of the window): the middle, then the corners, near the window's own, round it
 export const CALIBRATION_POINTS = [
   [0.5, 0.5],
-  [0.08, 0.1], [0.5, 0.1], [0.92, 0.1],
-  [0.08, 0.5], [0.92, 0.5],
-  [0.08, 0.9], [0.5, 0.9], [0.92, 0.9],
-  [0.29, 0.3], [0.71, 0.3], [0.29, 0.7], [0.71, 0.7],
+  [0.04, 0.06], [0.96, 0.06], [0.96, 0.94], [0.04, 0.94],
 ];
 
 /** Solves A x = b (A n × n) by Gaussian elimination with partial pivoting. */
@@ -154,8 +152,12 @@ export function screenToPlane(model, u, v) {
 export const usableCalibration = (model) => model?.version === MODEL_VERSION;
 
 /**
- * The one-euro filter (Casiez et al.): steady when the gaze rests, quick when it jumps. `smoothing`
- * (0..0.9, Controls → Eye Smoothing) lowers its resting cut-off.
+ * The gaze steadied, in two stages. A median of the last few frames (more with more smoothing)
+ * throws out single bad frames, such as those as the lids close and open. Then the one-euro filter
+ * (Casiez et al.): steady when the gaze rests, quick when it jumps. `smoothing` (0..0.95, Controls →
+ * Eye Smoothing) lowers its resting cut-off and how much speed loosens it (the eyes' own jitter reads
+ * as speed, so a fixed amount let it through however high Smoothing was). Frames just after a blink
+ * are skipped (`blinked`), and a frame already filtered isn't filtered again.
  */
 export class GazeFilter {
   constructor() {
@@ -166,28 +168,48 @@ export class GazeFilter {
     this.x = null;
     this.dx = { x: 0, y: 0 };
     this.t = 0;
+    this.recent = [];
+    this.blinkAt = -Infinity;
   }
 
+  /** The eyes were closed at `time`: the next frames, while the lids open, are skipped. */
+  blinked(time) {
+    this.blinkAt = time;
+    this.recent = [];
+  }
+
+  /** The steadied gaze ({ x, y }) for the guess `p` at `time` (ms), or null before any. */
   filter(p, time, smoothing) {
+    if (time === this.t) return this.x && { ...this.x };
+    if (time - this.blinkAt < 120) return this.x && { ...this.x };
+    const n = 1 + 2 * Math.round(smoothing * 4); // (1 to 9 frames: at 30 fps, at most 0.15 s late)
+    this.recent.push(p);
+    while (this.recent.length > n) this.recent.shift();
+    const median = (k) => {
+      const v = this.recent.map((q) => q[k]).sort((a, b) => a - b);
+      return v[(v.length - 1) >> 1];
+    };
+    const m = { x: median('x'), y: median('y') };
     if (!this.x) {
-      this.x = { ...p };
+      this.x = m;
       this.t = time;
-      return { ...p };
+      return { ...m };
     }
     const dt = Math.max(1e-3, (time - this.t) / 1000);
     this.t = time;
-    const minCutoff = 3 * (1 - smoothing) ** 2 + 0.05;
-    const beta = 0.6;
+    const loose = 1 - smoothing;
+    const minCutoff = 3 * loose ** 2 + 0.05;
+    const beta = 0.6 * loose;
     const alpha = (cutoff) => 1 / (1 + 1 / (2 * Math.PI * cutoff * dt));
     const ad = alpha(1);
     for (const k of ['x', 'y']) {
-      const d = (p[k] - this.x[k]) / dt;
+      const d = (m[k] - this.x[k]) / dt;
       this.dx[k] += ad * (d - this.dx[k]);
     }
     const speed = Math.hypot(this.dx.x, this.dx.y);
     const a = alpha(minCutoff + beta * speed);
-    this.x.x += a * (p.x - this.x.x);
-    this.x.y += a * (p.y - this.x.y);
+    this.x.x += a * (m.x - this.x.x);
+    this.x.y += a * (m.y - this.x.y);
     return { ...this.x };
   }
 }

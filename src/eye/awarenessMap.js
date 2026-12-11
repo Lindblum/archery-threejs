@@ -12,19 +12,54 @@
 // panning), turned by a right drag or the right stick, panned by a left drag, zoomed by the wheel.
 
 import { gazeRay, screenToPlane } from './calibration.js';
-import { displayEdges, displayModel, displayPlane } from './display.js';
+import { displayEdges, displayModel, displayPlane, fovTangents } from './display.js';
+import { headCheck, headRange, zoneCheck } from './position.js';
 
 // where the eyes sit in the head (cm, the head's own axes: x across, y up, z forward), and their size
 const EYE_AT = [[-3.2, 3.2, 4], [3.2, 3.2, 4]];
 const EYE_R = 1.2;
-const HEAD = [7.5, 10.5, 9]; // (the oval's half-sizes)
+export const HEAD = [8, 11.5, 10]; // (the whole head's half-sizes, about its middle; the camera's picture draws it too)
+
+/** The convex hull of 2D points ([[x, y]]), in order round it (Andrew's monotone chain). */
+function hull(pts) {
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (list) => {
+    const out = [];
+    for (const q of list) {
+      while (out.length >= 2 && cross(out.at(-2), out.at(-1), q) <= 0) out.pop();
+      out.push(q);
+    }
+    out.pop();
+    return out;
+  };
+  return [...half(p), ...half(p.reverse())];
+}
+
+/**
+ * The head's outline as seen (the spheroid's outer envelope): its surface sampled, each point put on
+ * the screen by `project` (the head's own [x, y, z] cm → [x, y], or null), the hull of them; or null.
+ */
+export function headEnvelope(project) {
+  const pts = [];
+  for (let i = -6; i <= 6; i++) {
+    const phi = (i / 6) * (Math.PI / 2);
+    for (let j = 0; j < 24; j++) {
+      const th = (j / 24) * Math.PI * 2;
+      const q = project([HEAD[0] * Math.cos(phi) * Math.cos(th), HEAD[1] * Math.sin(phi), HEAD[2] * Math.cos(phi) * Math.sin(th)]);
+      if (!q) return null;
+      pts.push(q);
+    }
+  }
+  return hull(pts);
+}
 const NO_HEAD = [0, -12, -60]; // (where a head would be, when none is seen)
-const CAMERA_FOV = [62, 38]; // degrees across, up and down (a typical webcam's)
 const DIST = 170; // how far the view stands from its target (cm)
 const CAMERA_HANDLE = 1.6; // the camera box's half-size (cm)
 
 /** The view the map is seen from: turned by `yaw` and `pitch` (radians), at `target` (cm), zoomed by `zoom`. */
-export const defaultMapView = () => ({ yaw: 0.55, pitch: 0.45, zoom: 1, target: [0, -14, -30] });
+// (from behind the player and to their right, above: the display seen as they see it, its left on the left)
+export const defaultMapView = () => ({ yaw: Math.PI - 0.55, pitch: 0.45, zoom: 1, target: [0, -14, -30] });
 export const MAP_ZOOM = { min: 0.4, max: 8 };
 
 /**
@@ -148,7 +183,7 @@ export function dragDisplay(display, hit, d) {
  * features }); `model`: a calibration or null; `display`: the display (display.js); `view`: { yaw,
  * pitch, zoom, target }; `hover`: what the pointer is on (as mapHit gives), lit.
  */
-export function drawAwarenessMap(canvas, latest, model, display, view, hover = null) {
+export function drawAwarenessMap(canvas, latest, model, display, view, hover = null, { gazeAt = null, aspect = 16 / 9, rest = null } = {}) {
   if (!canvas) return;
   const r = devicePixelRatio;
   const w = (canvas.width = Math.round(canvas.clientWidth * r));
@@ -207,42 +242,62 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
   const segs = edgeSegments(display);
   for (const k of hover?.edges ?? []) line(segs[k], '#5aa0ff', 4);
   dot(screen[0], 'rgba(232, 236, 242, 0.9)', 3);
-  label(screen[0], `display ${display.width} × ${display.height} cm (top left)`);
+  label(screen[0], `Display ${display.width} × ${display.height} cm (top left)`);
   // the window as the calibration's fit puts it
   if (model) {
     const win = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => screenToPlane(model, u, v));
     if (win.every(Boolean)) {
       const pts = win.map((p) => [p.x, p.y, 0]);
       line(pts, 'rgba(90, 160, 255, 0.75)', 1.5, true, [6, 4]);
-      label(pts[3], 'window (calibrated)', 'rgba(156, 198, 255, 0.85)');
+      label(pts[3], 'Window (calibrated)', 'rgba(156, 198, 255, 0.85)');
     }
   }
 
   // the camera: a small box at the origin, and its view
-  const tx = Math.tan((CAMERA_FOV[0] * Math.PI) / 360);
-  const ty = Math.tan((CAMERA_FOV[1] * Math.PI) / 360);
-  const depth = 22;
-  const far = [[-tx, ty], [tx, ty], [tx, -ty], [-tx, -ty]].map(([x, y]) => [x * depth, y * depth, -depth]);
-  for (const c of far) line([[0, 0, 0], c], 'rgba(255, 200, 90, 0.55)', 1);
-  line(far, 'rgba(255, 200, 90, 0.55)', 1, true);
+  const { tx, ty } = fovTangents(display.fov, aspect);
+  // its near and far planes: the range the head belongs in (the tracker's limits, narrowed to the
+  // calibration's zone), green as the head is when in it
+  const range = headRange(model?.head);
+  const at = (depth) => [[-tx, ty], [tx, ty], [tx, -ty], [-tx, -ty]].map(([x, y]) => [x * depth, y * depth, -depth]);
+  const near = at(range.near);
+  const far = at(range.far);
+  // (dotted: the things that aren't solid, the view and the sight lines)
+  const DOTS = [1.5, 4];
+  for (const c of far) line([[0, 0, 0], c], 'rgba(255, 200, 90, 0.5)', 1.2, false, DOTS);
+  line(near, 'rgba(79, 216, 168, 0.7)', 1.2, true, DOTS);
+  line(far, 'rgba(79, 216, 168, 0.7)', 1.2, true, DOTS);
+  for (let k = 0; k < 4; k++) line([near[k], far[k]], 'rgba(79, 216, 168, 0.5)', 1.2, false, DOTS);
+  label(near[0], `Head range: near (${Math.round(range.near)} cm)`, 'rgba(79, 216, 168, 0.85)');
+  label(far[0], `Head range: far (${Math.round(range.far)} cm)`, 'rgba(79, 216, 168, 0.85)');
   const b = CAMERA_HANDLE;
   line([[-b, b, 0], [b, b, 0], [b, -b, 0], [-b, -b, 0]], hover?.camera ? '#fff' : '#ffc85a', hover?.camera ? 3 : 2, true);
-  label([b, b, 0], 'camera', 'rgba(255, 200, 90, 0.9)');
+  label([b, b, 0], 'Camera', 'rgba(255, 200, 90, 0.9)');
 
   // where the head was while calibrating: a box (a little padded), the head drawn amber when well out of it
   const zone = model?.head;
-  let outside = false;
+  // out of range: past the tracker's limits, or out of the calibration's zone
+  const limits = headCheck(latest);
+  let outside = limits?.moves.length ? (limits.moves[0] === 'back' ? 'Too close' : 'Too far') : null;
   if (zone) {
     const lo = zone.min.map((v) => v - 2);
     const hi = zone.max.map((v) => v + 2);
     const c = (i) => [i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]];
     const colour = 'rgba(157, 123, 255, 0.4)';
     for (const [a, b] of [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]) line([c(a), c(b)], colour, 1, false, [4, 4]);
-    label(c(7), 'calibrated head zone', 'rgba(190, 170, 255, 0.75)');
-    outside = Boolean(ray) && head.some((v, k) => v < lo[k] - 5 || v > hi[k] + 5);
+    label(c(7), 'Calibrated head zone', 'rgba(190, 170, 255, 0.75)');
+    outside ??= ray ? zoneCheck(head, zone) : null;
   }
-  const headColour = outside ? 'rgba(255, 200, 90, 0.9)' : 'rgba(157, 123, 255, 0.8)';
-  const headFaint = outside ? 'rgba(255, 200, 90, 0.5)' : 'rgba(157, 123, 255, 0.45)';
+  // (green in range, red out of it)
+  const headRGB = outside ? '255, 110, 96' : '79, 216, 168';
+  const headColour = `rgba(${headRGB}, 0.9)`;
+  const headFaint = `rgba(${headRGB}, 0.45)`;
+
+  // the face's rest position (Set Face Position; else the last calibration's): a dotted grey oval, the
+  // head's size, facing the camera, at its distance
+  if (rest?.place) {
+    line(ring(rest.place, [1, 0, 0], [0, 1, 0], HEAD[0], HEAD[1]), 'rgba(232, 236, 242, 0.6)', 1.4, true, [1.5, 4]);
+    label(rest.place.map((v, k) => v + [HEAD[0], HEAD[1], 0][k]), rest.last ? 'Face rest position (last calibration)' : 'Face rest position', 'rgba(232, 236, 242, 0.6)');
+  }
 
   if (!ray) {
     const q = P(head);
@@ -256,7 +311,7 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
     return;
   }
 
-  // the head: an oval of three rings, turned by its pose
+  // the head: three rings, turned by its pose, and its outline as seen
   const R = ray.rotation;
   const ax = [R[0], R[1], R[2]];
   const ay = [R[3], R[4], R[5]];
@@ -265,19 +320,29 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
   line(ring(head, ax, ay, HEAD[0], HEAD[1]), headColour, 1.5, true);
   line(ring(head, az, ay, HEAD[2], HEAD[1]), headFaint, 1, true);
   line(ring(head, ax, az, HEAD[0], HEAD[2]), headFaint, 1, true);
-  line([toWorld([0, 0, HEAD[2]]), toWorld([0, 0, HEAD[2] + 6])], headColour, 1.5); // (its facing)
-  label(toWorld([HEAD[0], HEAD[1] * 0.6, 0]), outside ? 'head (out of its zone)' : 'head');
+  const outline = headEnvelope((l) => P(toWorld(l)));
+  if (outline) {
+    g.strokeStyle = `rgba(${headRGB}, 0.7)`;
+    g.lineWidth = 1.2 * r;
+    g.beginPath();
+    outline.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])));
+    g.closePath();
+    g.stroke();
+  }
+  label(toWorld([HEAD[0], HEAD[1] * 0.6, 0]), outside ? `Head (${outside.toLowerCase()})` : 'Head');
 
   // where the gaze meets the camera's plane
+  // (the on-screen dot's point, `gazeAt`, smoothed as it is, put back on the plane; else the raw ray's)
   const t = ray.dir[2] > 1e-3 ? -head[2] / ray.dir[2] : null;
-  const hit = t != null ? head.map((v, k) => v + ray.dir[k] * t) : null;
+  const back = gazeAt && screenToPlane(model ?? guess, gazeAt.x, gazeAt.y);
+  const hit = back ? [back.x, back.y, 0] : t != null ? head.map((v, k) => v + ray.dir[k] * t) : null;
 
   // the eyes: a ring each, the pupil, the sight line
   for (const at of EYE_AT) {
     const c = toWorld(at);
     line(ring(c, ax, ay, EYE_R, EYE_R, 20), '#e8ecf2', 1.2, true);
     dot(c.map((v, k) => v + ray.dir[k] * EYE_R), '#4fd8a8', 2.5);
-    if (hit) line([c, hit], 'rgba(79, 216, 168, 0.7)', 1.2);
+    if (hit) line([c, hit], 'rgba(90, 160, 255, 0.9)', 1.4, false, [1.5, 4]); // (the gaze reticle's blue)
   }
   if (hit) {
     dot(hit, '#5aa0ff', 5);
@@ -289,6 +354,6 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
       g.arc(q[0], q[1], 8 * r, 0, Math.PI * 2);
       g.stroke();
     }
-    label(hit, 'gaze on display', '#9cc6ff');
+    label(hit, 'Gaze on display', '#9cc6ff');
   }
 }
