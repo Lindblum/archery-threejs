@@ -246,7 +246,6 @@ export class Game {
     const left = this.settings.handedness === 'left';
     const mirror = this.xr?.presenting ? (left ? 1 : -1) : left ? -1 : 1;
     this.bow.group.scale.x = mirror;
-    if (this.xr) this.xr.plaque.mesh.scale.x = mirror; // (its text the right way round)
   }
 
   // --- XR ---
