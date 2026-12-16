@@ -281,6 +281,49 @@ function strawTexture() {
   );
 }
 
+/** A round bale's end: the rolled straw's rings round the middle, wavering, with strands lying along them. */
+function baleEndTexture() {
+  return canvasTexture(512, (g, s) => {
+    const rnd = seeded(11);
+    const c = s / 2;
+    g.fillStyle = '#b89a52';
+    g.fillRect(0, 0, s, s);
+    // the rings, light and dark by turns, each wavering a little round its way
+    const wobble = (r, a, k) => r * (1 + 0.025 * Math.sin(a * 3 + k) + 0.015 * Math.sin(a * 7 + k * 2));
+    for (let r = c; r > 4; r -= 5 + rnd() * 9) {
+      const k = rnd() * 6;
+      g.strokeStyle = rnd() < 0.5 ? `rgba(110, 80, 30, ${0.25 + rnd() * 0.3})` : `rgba(240, 215, 140, ${0.25 + rnd() * 0.3})`;
+      g.lineWidth = 1.5 + rnd() * 4;
+      g.beginPath();
+      for (let i = 0; i <= 96; i++) {
+        const a = (i / 96) * Math.PI * 2;
+        const rr = wobble(r, a, k);
+        if (i) g.lineTo(c + Math.cos(a) * rr, c + Math.sin(a) * rr);
+        else g.moveTo(c + Math.cos(a) * rr, c + Math.sin(a) * rr);
+      }
+      g.stroke();
+    }
+    // strands lying round the rings
+    g.lineCap = 'round';
+    for (let i = 0; i < 2600; i++) {
+      const r = Math.sqrt(rnd()) * c;
+      const a = rnd() * Math.PI * 2;
+      const len = (6 + rnd() * 18) / Math.max(r, 20);
+      g.strokeStyle = rnd() < 0.45 ? `rgba(100, 70, 25, ${0.25 + rnd() * 0.3})` : `rgba(245, 225, 160, ${0.3 + rnd() * 0.4})`;
+      g.lineWidth = 0.7 + rnd() * 0.9;
+      g.beginPath();
+      g.arc(c, c, r, a, a + len);
+      g.stroke();
+    }
+    // the middle, where the roll starts, darker
+    const hole = g.createRadialGradient(c, c, 0, c, c, s * 0.08);
+    hole.addColorStop(0, 'rgba(70, 50, 20, 0.6)');
+    hole.addColorStop(1, 'rgba(70, 50, 20, 0)');
+    g.fillStyle = hole;
+    g.fillRect(0, 0, s, s);
+  });
+}
+
 /** Wood (the stands, posts, the tower): long grain running along the piece, knots here and there, in `base`'s colour. */
 function woodTexture(base, seed) {
   return canvasTexture(256, (g, s) => {
@@ -764,6 +807,8 @@ export function buildWorld(scene) {
   const strawTex = strawTexture();
   const baleMat = new THREE.MeshStandardMaterial({ map: strawTex, roughness: 1 });
   baleMat.userData = SHARED;
+  const baleEndMat = new THREE.MeshStandardMaterial({ map: baleEndTexture(), roughness: 1 });
+  baleEndMat.userData = SHARED;
   const walls = wallMaterials();
   for (const m of Object.values(walls)) m.userData = SHARED;
   const copingMat = new THREE.MeshStandardMaterial({ map: stonesTexture('#a39d90', 19, 500, 2)([1, 1]), roughness: 0.9 });
@@ -1046,7 +1091,7 @@ export function buildWorld(scene) {
     // hay bales (scenery)
     const baleGeo = new THREE.CylinderGeometry(0.75, 0.75, 1.3, 24);
     for (const [bx, bz, turn] of course.bales ?? []) {
-      const bale = new THREE.Mesh(baleGeo, baleMat);
+      const bale = new THREE.Mesh(baleGeo, [baleMat, baleEndMat, baleEndMat]); // (the side, then the two ends)
       bale.rotation.set(0, turn, Math.PI / 2);
       bale.position.set(bx, 0.75, bz);
       bale.castShadow = bale.receiveShadow = true;

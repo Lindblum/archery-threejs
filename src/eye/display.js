@@ -1,4 +1,4 @@
-// The display Eye Aim looks at, as the player describes it in Calibrate Eye Aim: its size, and where
+// The display Eye Aiming looks at, as the player describes it in Calibrate Eye Aiming: its size, and where
 // the camera sits on it. Kept in localStorage (one display: the one the camera is on).
 //
 // In the camera's own space (cm; the camera at the origin looking along -z, y up, x to the player's

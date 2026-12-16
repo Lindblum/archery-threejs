@@ -168,6 +168,9 @@ const calibrate = drawn('M3 7.5V4.5a1.5 1.5 0 0 1 1.5-1.5h3M16.5 3h3A1.5 1.5 0 0
 // Smoothing: a jagged line made smooth
 const smoothing = drawn('M2.75 15.5l2.5-4 2 3 2-5M10.5 12c2.5 0 3-4 5.25-4s2.5 4 5.5 4');
 
+// Head Tracking: a head and shoulders seen through a window's frame
+const head = drawn('M3.5 4.5h17v15h-17ZM12 12a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5ZM6.75 19.5c0-2.9 2.35-5 5.25-5s5.25 2.1 5.25 5');
+
 // Gather Arrows: an arrow, its head up and right, its fletching below
 const arrow = drawn('M5 19 18.5 5.5M13.5 5h5.5v5.5M5 19l-.5-3.5M5 19l3.5.5M7.5 16.5 7 13.5M7.5 16.5l3 .5');
 
@@ -204,6 +207,8 @@ const ICONS = {
   smoothing,
   trophy: recolour(trophy),
   play: recolour(play),
+  headOn: head,
+  headOff: struck(head),
   eyeOn: recolour(eye),
   eyeOff: struck(recolour(eye)),
   camera: recolour(camera),

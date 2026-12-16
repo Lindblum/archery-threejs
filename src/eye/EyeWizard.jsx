@@ -1,11 +1,11 @@
-// Controls → Calibrate Eye Aim: the whole window, a red dot travelling round it. The player
+// Controls → Calibrate Eye Aiming: the whole window, a red dot travelling round it. The player
 // follows it with their eyes; at each stop the tracker's features are sampled while the dot
 // shrinks, and it turns green when it has enough (a stop where the eyes can't be seen is tried
 // again). Then the mapping is made (calibration.js) and shown: each point, where the mapping
 // guesses it. Use it, redo it, or cancel. Before and after the dots, a live dot shows where you look,
 // over everything, the card included: by the new mapping, else this camera's saved one, else a guess.
 // Beside the steps, the camera's picture and the 3D awareness map (awarenessMap.js): the display,
-// the camera, the head, the eyes and their sight lines as Eye Aim sees them. The display's size and the
+// the camera, the head, the eyes and their sight lines as Eye Aiming sees them. The display's size and the
 // camera's place on it are set by the fields beneath, or on the map: drag the camera, or an edge.
 // Beneath those, Eye Turn Speed and Eye Smoothing (the same settings as Options → Controls): Smoothing
 // shows at once in the live blue dot.
@@ -51,7 +51,7 @@ const GOOD = 0.05; // a mean miss under this share of the width: good
 const FAIR = 0.09; // ...under this: usable
 
 /** A, B, X and R3 pressed this frame on any pad (standard mapping), read by polling. */
-function padEdges(was) {
+export function padEdges(was) {
   const pads = [...(navigator.getGamepads?.() ?? [])].filter((p) => p?.connected);
   const now = [0, 1, 2, 11].map((i) => pads.some((p) => p.buttons[i]?.pressed));
   const edges = { a: now[0] && !was[0], b: now[1] && !was[1], x: now[2] && !was[2], r3: now[3] && !was[3] };
@@ -266,7 +266,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, onSetting, pr
       const text = !check
         ? null
         : a.phase === 'points'
-          ? check.ok ? null : `${movesText(check)}: Eye Aim can't track you well there`
+          ? check.ok ? null : `${movesText(check)}: Eye Aiming can't track you well there`
           : movesText(check) ??
             (zone ? `Ready (${zone.toLowerCase()} for your last calibration)` : !seat ? null : at ? 'Ready: in your place' : 'Ready (the dashed oval is your place)');
       // (how far the face is, as the tracker makes it, for Camera Field of View's label)
@@ -394,7 +394,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, onSetting, pr
         <div className="eye-wizard-card card">
           <h1>
             <Icon name="calibrate" />
-            {phase === 'result' ? `Eye Aim: ${quality}` : 'Calibrate Eye Aim'}
+            {phase === 'result' ? `Eye Aiming: ${quality}` : 'Calibrate Eye Aiming'}
           </h1>
           <div className="eye-views">
           <Pane id="camera" keepAspect>
@@ -447,11 +447,11 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, onSetting, pr
               title="How far the camera sits above (or below) the display's top edge"
             />
             <SliderField
-              label={`Camera FoV: ${display.fov}°${place.distance ? ` (You: ${place.distance} cm)` : ''}`}
+              label={`Webcam FoV: ${display.fov}°${place.distance ? ` (You: ${place.distance} cm)` : ''}`}
               spec={CAMERA_FOV}
               value={display.fov}
               onChange={(fov) => setDisplay({ ...display, fov })}
-              title="Your webcam's field of view, corner to corner (its specifications give it; 78° is usual). Set it until the distance shown matches your face's real distance from the camera: Eye Aim's sense of depth hangs on it"
+              title="Your webcam's field of view, corner to corner (its specifications give it; 78° is usual). Set it until the distance shown matches your face's real distance from the camera: Eye Aiming's sense of depth hangs on it"
             />
             </div>
             <div className="eye-row">
@@ -486,12 +486,12 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, onSetting, pr
             <>
               <p className="note">
                 Sit as you will play, comfortably, your face lit and both eyes in view: the ring round your face on the camera's picture turns
-                green when Eye Aim can track you there. Set Face Position (or R3, or a right click on the picture) sets where you sit as your place: a dashed oval
+                green when Eye Aiming can track you there. Set Face Position (or R3, or a right click on the picture) sets where you sit as your place: a dashed oval
                 marks it from then on, solid when you're back in it{previous ? ' (until then, it marks roughly where you sat for the last calibration)' : ''}. Then follow the red dot and look at its centre until it turns green. Your head
                 needn't be still: let it move naturally, even turn a little toward the far dots; the mapping follows the head as well as the eyes. {CALIBRATION_POINTS.length} dots, about 10 seconds.
               </p>
               <p className="note">
-                The blue dot is where Eye Aim thinks you look: by this camera's last calibration, or (a hollow ring) a rough guess before any.
+                The blue dot is where Eye Aiming thinks you look: by this camera's last calibration, or (a hollow ring) a rough guess before any.
               </p>
               <p className="note">The mapping is made for this window: calibrate at the size you'll play at (full screen is best).</p>
             </>
@@ -505,7 +505,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, onSetting, pr
           <div className="card-buttons">
             {phase === 'intro' ? (
               <>
-              <button className={`menu-btn${place.ready ? ' primary' : ''}`} disabled={!face} onClick={start} title={place.ready ? undefined : "Eye Aim can't track you well where you are: the calibration may be less exact"}>
+              <button className={`menu-btn${place.ready ? ' primary' : ''}`} disabled={!face} onClick={start} title={place.ready ? undefined : "Eye Aiming can't track you well where you are: the calibration may be less exact"}>
                 Start
               </button>
               </>
@@ -579,7 +579,7 @@ function FieldLabel({ text }) {
 }
 
 /** A number in cm, typed: kept as typed while it's being typed, taken when it's a number in range. */
-function NumberField({ label, spec, value, onChange }) {
+export function NumberField({ label, spec, value, onChange }) {
   const [text, setText] = useState(String(value));
   const [editing, setEditing] = useState(false);
   const shown = editing ? text : String(value);
@@ -610,11 +610,11 @@ function NumberField({ label, spec, value, onChange }) {
 }
 
 /** A slider, as the menu's: its label (name and value), then the track. */
-function SliderField({ label, spec, value, onChange, title }) {
+export function SliderField({ label, spec, value, onChange, title, disabled = false }) {
   return (
-    <label className="menu-btn menu-slider" title={title}>
+    <label className="menu-btn menu-slider" title={title} aria-disabled={disabled || undefined}>
       <FieldLabel text={label} />
-      <input type="range" min={spec.min} max={spec.max} step={spec.step} value={value} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => onChange(Number(e.target.value))} />
+      <input type="range" min={spec.min} max={spec.max} step={spec.step} value={value} disabled={disabled} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => onChange(Number(e.target.value))} />
     </label>
   );
 }
@@ -652,7 +652,7 @@ function drawResult(g, result, w, h, r) {
  * A box the player can resize by its bottom-right corner (the camera's picture, the map); its size
  * kept in localStorage by `id`.
  */
-function Pane({ id, keepAspect = false, children }) {
+export function Pane({ id, keepAspect = false, children }) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
@@ -686,7 +686,7 @@ function Pane({ id, keepAspect = false, children }) {
   );
 }
 
-function drawPreview(c, tracker, latest, guide) {
+export function drawPreview(c, tracker, latest, guide) {
   if (!c) return;
   // (drawn at the box's own size, as it's resized)
   const pw = Math.round(c.clientWidth * devicePixelRatio);

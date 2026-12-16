@@ -9,6 +9,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Hud, { useMenuKeys } from './Hud.jsx';
 import EyeWizard from './eye/EyeWizard.jsx';
+import HeadWizard from './eye/HeadWizard.jsx';
+import { DEFAULT_SIGNS, loadHeadCalibration, saveHeadCalibration, viewOffset } from './eye/head.js';
+import { headCheck, headPlace, loadSeat, seatPlace } from './eye/position.js';
+import { loadDisplay } from './eye/display.js';
 import { EyeTracker, allowCameras, cameraError, listCameras } from './eye/tracker.js';
 import { GazeFilter, predictGaze, usableCalibration } from './eye/calibration.js';
 import { Game } from './game/Game.js';
@@ -22,6 +26,9 @@ import {
   AIM_SENSITIVITY,
   ALLOW_CAMERAS,
   EYE_SMOOTHING,
+  HEAD_PARALLAX,
+  GAME_FOV,
+  HEAD_WINDOW,
   GYRO_SENSITIVITY,
   EYE_SENSITIVITY,
   MENU_TOGGLE,
@@ -58,6 +65,9 @@ const SLIDERS = {
   gyroSensitivity: GYRO_SENSITIVITY,
   eyeSensitivity: EYE_SENSITIVITY,
   eyeSmoothing: EYE_SMOOTHING,
+  headParallax: HEAD_PARALLAX,
+  headWindow: HEAD_WINDOW,
+  gameFov: GAME_FOV,
   stereoDepth: STEREO_DEPTH,
   stereoConvergence: STEREO_CONVERGENCE,
   xrResolution: XR_RESOLUTION,
@@ -72,6 +82,7 @@ const DEFAULTS = {
   gyroMode: 'off',
   camera: '',
   eyeMode: 'off',
+  headMode: 'off',
   view: 'normal',
   background: 'skybox',
   skybox: 'stars',
@@ -85,8 +96,9 @@ const DEFAULTS = {
   ...Object.fromEntries(Object.entries(SLIDERS).map(([k, spec]) => [k, spec.default])),
 };
 const TOGGLES = ['sightPins', 'invertY', 'vsync', 'arrowPath'];
-const DROPDOWNS = { game: ['course'], controls: ['gamepad', 'gyroMode', 'camera', 'eyeMode'], display: ['view', 'background', 'skybox'] };
+const DROPDOWNS = { game: ['course'], controls: ['gamepad', 'camera'], gyroGroup: ['gyroMode'], eyeGroup: ['eyeMode'], headGroup: ['headMode'], display: ['view', 'background', 'skybox'] };
 const GROUPS = ['game', 'controls', 'display', 'accessibility'];
+const SUBGROUPS = ['gyroGroup', 'eyeGroup', 'headGroup']; // (Controls' own: Gyro Aiming, Eye Aiming, Head Tracking)
 
 function loadSettings() {
   let saved = {};
@@ -97,6 +109,10 @@ function loadSettings() {
   }
   const out = { ...DEFAULTS, ...saved };
   if (out.eyeMode === 'crosshair') out.eyeMode = 'steer'; // (Crosshair is gone: the eyes only turn the view)
+  if (saved.headTrack !== undefined && saved.headMode === undefined) out.headMode = saved.headTrack ? 'move' : 'off'; // (Head Tracking was a switch)
+  delete out.headTrack;
+  if (saved.eyeTrack === false) out.eyeMode = 'off'; // (Eye Tracking's switch is gone: Eye Aiming's Off is it)
+  delete out.eyeTrack;
   if (XR_VIEWS.includes(out.view)) out.view = 'normal'; // (XR is entered by a press, not on load)
   for (const [k, spec] of Object.entries(SLIDERS)) out[k] = snapToSlider(spec, saved[k]);
   return out;
@@ -236,6 +252,10 @@ export default function App() {
       gyroSensitivity: settings.gyroSensitivity,
       eyeSensitivity: settings.eyeSensitivity,
       eyeMode: usableCalibration(calibrations[settings.camera]) && !inXR ? settings.eyeMode : 'off',
+      headMode: settings.camera && !inXR ? settings.headMode : 'off',
+      headParallax: settings.headParallax,
+      headWindow: settings.headWindow,
+      gameFov: settings.gameFov,
       sightPins: settings.sightPins,
       vibration: settings.vibration,
       gamepad: settings.gamepad,
@@ -251,6 +271,17 @@ export default function App() {
     game.current?.setPaused('menu', open);
   }, [open]);
   useEffect(() => game.current?.setPaused('wizard', wizard), [wizard]);
+  // Calibrate Head Tracking (eye/HeadWizard.jsx), and this camera's calibration from it
+  const [headWizard, setHeadWizard] = useState(false);
+  const anyWizard = wizard || headWizard;
+  const [headCal, setHeadCal] = useState(null);
+  useEffect(() => setHeadCal(loadHeadCalibration(settings.camera)), [settings.camera]);
+  useEffect(() => game.current?.setHeadCalibration(headCal), [headCal]);
+  useEffect(() => game.current?.setPaused('headWizard', headWizard), [headWizard]);
+  // the display's real size (either calibration sets it), for Head Tracking's Window
+  useEffect(() => {
+    if (!anyWizard) game.current?.setSettings({ headDisplay: loadDisplay() });
+  }, [anyWizard]);
 
   // the cameras (their names come once one has been allowed)
   useEffect(() => {
@@ -272,15 +303,55 @@ export default function App() {
   useEffect(() => {
     if (import.meta.env.DEV && wizard && !settings.camera && cameras[0]) set({ camera: cameras[0].deviceId });
   }, [wizard, cameras, settings.camera]);
-  // the eye tracker: on while calibrating, or while Eye Aim is on with a calibration for the camera
-  // (one made before Eye Aim followed the head is set aside: it needs doing again)
+  // the eye tracker: on while calibrating, or while Eye Aiming is on with a calibration for the camera
+  // (one made before Eye Aiming followed the head is set aside: it needs doing again)
   const calibration = usableCalibration(calibrations[settings.camera]) ? calibrations[settings.camera] : null;
   const eyeOn = Boolean(settings.camera) && !inXR && (wizard || (settings.eyeMode !== 'off' && calibration));
+  // (and while Head Tracking is on: it needs no calibration, only the face's place)
+  const headOn = Boolean(settings.camera) && !inXR && (headWizard || settings.headMode !== 'off');
+  const trackerOn = eyeOn || headOn;
   useEffect(() => {
-    if (eyeOn) tracker.start(settings.camera);
+    if (trackerOn) tracker.start(settings.camera);
     else tracker.stop();
-  }, [eyeOn, settings.camera, tracker]);
+  }, [trackerOn, settings.camera, tracker]);
+  useEffect(() => game.current?.setHeadSource(() => tracker.latest), [tracker]);
   useEffect(() => () => tracker.stop(), [tracker]);
+  // the camera tracking's guide (Game.js drawTrackGuide): with the head out of the picture, or near its
+  // edge, for a moment, the way back toward home: Head Tracking's home, else your face position, else
+  // the last Eye Aiming calibration's head, else the picture's middle (the direction by the head's
+  // calibrated axes, so it's the way you move)
+  const guideOn = trackerOn && !anyWizard;
+  const guideCal = useRef(headCal);
+  guideCal.current = headCal;
+  useEffect(() => {
+    let lastPlace = null;
+    let badSince = null;
+    const seat = loadSeat(settings.camera);
+    game.current?.setTrackGuide(() => {
+      if (!guideOn || tracker.status !== 'on') return null;
+      const l = tracker.latest;
+      const now = performance.now();
+      const seen = Boolean(l?.face) && now - l.time < 500;
+      if (seen) lastPlace = headPlace(l.features);
+      const lost = !seen;
+      const edge = seen && headCheck(l)?.edge;
+      if (!lost && !edge) {
+        badSince = null;
+        return null;
+      }
+      badSince ??= now;
+      if (now - badSince < 300 || (lost && !l && !lastPlace)) return null;
+      if (!lastPlace) return { x: 0, y: 0, lost };
+      const middle = [0, 0, lastPlace[2]];
+      const home = game.current?.head.home ?? (seat ? seatPlace(seat, tracker.fov) : null) ?? calibration?.head?.mean ?? middle;
+      const signs = guideCal.current?.signs ?? DEFAULT_SIGNS;
+      let o = viewOffset(lastPlace, home, signs);
+      // (home itself near the edge, or no way off it: toward the picture's middle)
+      if (Math.hypot(o.x, o.y) < 2) o = viewOffset(lastPlace, middle, signs);
+      return { x: -o.x, y: -o.y, lost };
+    });
+  }, [guideOn, tracker, settings.camera, calibration]);
+
   // where the eyes look, smoothed, for the game (held a moment through a blink)
   const smoothing = useRef(settings.eyeSmoothing);
   smoothing.current = settings.eyeSmoothing;
@@ -337,7 +408,7 @@ export default function App() {
     playTick();
     setShowBoard(false);
   }, []);
-  const card = !open && !wizard && (showBoard || phase === 'done');
+  const card = !open && !anyWizard && (showBoard || phase === 'done');
   useEffect(() => {
     cardNav.primary = cardNav.secondary = cardNav.tertiary = cardNav.prev = cardNav.next = null;
     if (!card) return;
@@ -369,6 +440,7 @@ export default function App() {
       cameras,
       cameraError: cameraProblem,
       eye: { calibrated: Boolean(calibration), error: calibration ? calibration.error * calibration.width : 0 },
+      head: { calibrated: Boolean(headCal) },
     }),
     [input, phase, course, pads, gyro, gyroStatus, cameras, cameraProblem, calibration, xrSupported, inXR],
   );
@@ -425,8 +497,8 @@ export default function App() {
       else setOpen(true);
       return;
     }
-    if (GROUPS.includes(id)) {
-      setGroups(toggleAlone(id, GROUPS));
+    if (GROUPS.includes(id) || SUBGROUPS.includes(id)) {
+      setGroups(toggleAlone(id, GROUPS.includes(id) ? GROUPS : SUBGROUPS));
       setDropdowns([]);
       return;
     }
@@ -471,8 +543,8 @@ export default function App() {
         return;
       }
       set({ [choice.id]: choice.value });
-      // a camera with no calibration yet: straight to the calibration
-      if (choice.id === 'camera' && choice.value && !usableCalibration(calibrations[choice.value])) {
+      // Eye Aiming turned on with no calibration for this camera yet: straight to the calibration
+      if (choice.id === 'eyeMode' && choice.value !== 'off' && !usableCalibration(calibrations[settings.camera])) {
         setOpen(false);
         setWizard(true);
       }
@@ -515,6 +587,10 @@ export default function App() {
           .then((found) => setGyroStatus(found === '' ? 'No Gyro in It' : null))
           .catch(() => setGyroStatus('Not Found'));
         break;
+      case 'calibrateHead':
+        setOpen(false);
+        setHeadWizard(true);
+        break;
       case 'calibrate':
         setOpen(false);
         setWizard(true);
@@ -536,7 +612,7 @@ export default function App() {
   // keys: Enter / Esc, Options; Space, the card's button
   useEffect(() => {
     const onKey = (e) => {
-      if (e.repeat || e.defaultPrevented || wizard || e.target.closest?.('input, textarea, select')) return;
+      if (e.repeat || e.defaultPrevented || anyWizard || e.target.closest?.('input, textarea, select')) return;
       if (e.code === 'Escape' && showBoard && cardNav.secondary && !open) {
         e.preventDefault();
         cardNav.secondary();
@@ -548,8 +624,13 @@ export default function App() {
       } else if (e.code === 'Space' && cardNav.primary && !open) {
         e.preventDefault();
         cardNav.primary();
+      } else if (e.code === 'KeyH' && !inXR && settings.camera) {
+        // H: Calibrate Head Tracking
+        e.preventDefault();
+        setOpen(false);
+        setHeadWizard(true);
       } else if (e.code === 'KeyC' && !inXR && settings.camera) {
-        // C: Calibrate Eye Aim
+        // C: Calibrate Eye Aiming
         e.preventDefault();
         setOpen(false);
         setWizard(true);
@@ -563,7 +644,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [wizard, open, showBoard, inXR, settings.camera]);
+  }, [anyWizard, open, showBoard, inXR, settings.camera]);
 
   // XR: Options and the cards on the game's own panels
   const onCardSelect = (id) => {
@@ -636,8 +717,30 @@ export default function App() {
           }}
         />
       )}
-      {!wizard && trackerStatus === 'error' && eyeOn && <p className="toast">Eye Aim: {tracker.error}</p>}
-      {cameraProblem && open && <p className="toast">Eye Camera: {cameraProblem}</p>}
+      {headWizard && (
+        <HeadWizard
+          tracker={tracker}
+          parallax={settings.headParallax}
+          windowDistance={settings.headWindow}
+          gameFov={settings.gameFov}
+          mode={settings.headMode}
+          onSetting={set}
+          previous={headCal}
+          onCancel={() => setHeadWizard(false)}
+          onSave={(cal) => {
+            saveHeadCalibration(settings.camera, cal);
+            setHeadCal(cal);
+          }}
+          onDone={(cal) => {
+            saveHeadCalibration(settings.camera, cal);
+            setHeadCal(cal);
+            if (settings.headMode === 'off') set({ headMode: 'move' });
+            setHeadWizard(false);
+          }}
+        />
+      )}
+      {!anyWizard && trackerStatus === 'error' && trackerOn && <p className="toast">{eyeOn ? 'Eye Aiming' : 'Head Tracking'}: {tracker.error}</p>}
+      {cameraProblem && open && <p className="toast">Camera: {cameraProblem}</p>}
       {xrProblem && open && <p className="toast">XR: {xrProblem}</p>}
     </div>
   );

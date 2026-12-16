@@ -1,4 +1,4 @@
-// The webcam eye tracker behind Controls → Eye Aim: MediaPipe's face landmarker (478 points, the
+// The webcam eye tracker behind Controls → Eye Aiming: MediaPipe's face landmarker (478 points, the
 // irises among them) run on each camera frame, boiled down to a few numbers that move with the
 // gaze (features), which the calibration (calibration.js) maps onto the screen.
 //
@@ -24,7 +24,7 @@ const BLINK = 0.14; // lids closer than this share of the eye's width: a blink (
 let landmarkerPromise = null;
 function getLandmarker() {
   landmarkerPromise ??= (async () => {
-    // (loaded only when Eye Aim is first used: most rounds never need it)
+    // (loaded only when Eye Aiming is first used: most rounds never need it)
     const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
     const files = await FilesetResolver.forVisionTasks(WASM);
     const options = (delegate) => ({

@@ -1,4 +1,4 @@
-// The calibration's 3D awareness map: a wireframe of what Eye Aim believes about the room, drawn
+// The calibration's 3D awareness map: a wireframe of what Eye Aiming believes about the room, drawn
 // on a 2D canvas. In the camera's own space (cm; the camera at the origin looking along -z, y up, x to
 // the player's left, as MediaPipe's pose is given):
 //   - the display: the rectangle the player describes (display.js), on the camera's plane (z = 0),
@@ -16,8 +16,8 @@ import { displayEdges, displayModel, displayPlane, fovTangents } from './display
 import { headCheck, headRange, zoneCheck } from './position.js';
 
 // where the eyes sit in the head (cm, the head's own axes: x across, y up, z forward), and their size
-const EYE_AT = [[-3.2, 3.2, 4], [3.2, 3.2, 4]];
-const EYE_R = 1.2;
+export const EYE_AT = [[-3.2, 3.2, 4], [3.2, 3.2, 4]];
+export const EYE_R = 1.2;
 export const HEAD = [8, 11.5, 10]; // (the whole head's half-sizes, about its middle; the camera's picture draws it too)
 
 /** The convex hull of 2D points ([[x, y]]), in order round it (Andrew's monotone chain). */

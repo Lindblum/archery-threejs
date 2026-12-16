@@ -4,8 +4,9 @@
 // beneath it (a chevron on its right); a slider sets a value along its track; the rest toggle or
 // act when pressed.
 //
-// Controls differs from the other projects' (a group with no settings): it has the gamepad,
-// gyro and eye-aim settings first, then the shared drawing of the input last touched. In XR the
+// Controls differs from the other projects' (a group with no settings): it has the gamepad and
+// aim settings first, Gyro Aiming, Eye Aiming and Head Tracking each a submenu of their own (one
+// open at a time), then the shared drawing of the input last touched. In XR the
 // aiming settings (the mouse's, the gyro's, the eyes') are disabled: the bow is aimed by hand.
 
 import { INPUT_NAMES, controlsGuide } from './controlsGuide.js';
@@ -68,7 +69,7 @@ const NO_PHONE_XR = "Not in this game: it's played in a headset";
 const NO_HEADSET = 'Needs a WebXR headset (its browser, or a PC browser with a headset connected)';
 const NOT_IN_XR = 'Not used in XR: you aim the bow with your hands';
 /** In XR, these settings don't apply: disabled there. */
-const XR_UNUSED = ['aimSensitivity', 'invertY', 'gyroMode', 'findGyro', 'gyroSensitivity', 'camera', 'calibrate', 'eyeMode', 'eyeSensitivity', 'eyeSmoothing'];
+const XR_UNUSED = ['aimSensitivity', 'invertY', 'gyroMode', 'findGyro', 'gyroSensitivity', 'camera', 'calibrate', 'eyeMode', 'eyeSensitivity', 'eyeSmoothing', 'headMode', 'calibrateHead', 'headParallax', 'headWindow', 'gameFov'];
 /** Accessibility → Handedness: which hand draws (the bow in the other). */
 export const HANDEDNESS = ['right', 'left'];
 const HANDEDNESS_LABELS = { right: 'Right-Handed', left: 'Left-Handed' };
@@ -83,10 +84,10 @@ export function availableViews(env) {
   return VIEWS.filter((view) => (SCREEN_STEREO_VIEWS.includes(view) ? !env.headset : view === 'normal' || (view === 'hmd' && env.xr)));
 }
 
-/** Controls → Gyro Aim and Eye Aim, in list order. */
+/** Controls → Gyro Aiming and Eye Aiming, in list order. */
 export const GYRO_MODES = ['off', 'drawn', 'always'];
 const GYRO_LABELS = { off: 'Off', drawn: 'While Drawn', always: 'Always' };
-/** Eye Aim: off, or on (the view turns toward where you look; the arrow still flies where the bow points). */
+/** Eye Aiming: off, or on (the view turns toward where you look; the arrow still flies where the bow points). */
 // (Always keeps its old id, 'steer', so a saved On stays on)
 export const EYE_MODES = ['off', 'drawn', 'steer'];
 const EYE_LABELS = { off: 'Off', drawn: 'While Drawn', steer: 'Always' };
@@ -106,6 +107,16 @@ export const GYRO_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.25, d
 export const EYE_SENSITIVITY = Object.freeze({ min: 0.05, max: 2, step: 0.05, default: 1 });
 /** Controls → Eye Smoothing: how much the gaze is steadied (more: steadier, slower to follow). */
 export const EYE_SMOOTHING = Object.freeze({ min: 0, max: 0.95, step: 0.05, default: 0.5 });
+/** Controls → Head Parallax: how far the camera moves for the head's move (1: as far). */
+export const HEAD_PARALLAX = Object.freeze({ min: 0.25, max: 5, step: 0.25, default: 2 });
+/** Controls → Head Tracking: off; Move (the camera follows the head); Window (the screen as a real window). */
+export const HEAD_MODES = ['off', 'move', 'window'];
+const HEAD_LABELS = { off: 'Off', move: 'Move', window: 'Window' };
+/** Controls → Window Depth (m): how far into the world the screen's window sits (0: at the screen, a real window). */
+export const HEAD_WINDOW = Object.freeze({ min: 0, max: 30, step: 0.5, default: 5 });
+export const windowDistanceText = (m) => (m > 0 ? `${m} m` : 'Screen');
+/** Display → Field of View (degrees, top to bottom): the game camera's, before drawing zooms it. */
+export const GAME_FOV = Object.freeze({ min: 40, max: 100, step: 2, default: 72 });
 
 /** Accessibility → Volume, Vibration, Text Size (threejs-ui). */
 export const VOLUME = Object.freeze({ min: 0, max: 1, step: 0.1, default: 1 });
@@ -178,7 +189,7 @@ export const padName = (id) => {
   return known ?? shortPadName(id);
 };
 const shortPadName = (id) => (id ?? '').replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i, '').replace(/\s*\((?:STANDARD GAMEPAD|XInput[^)]*|Vendor:[^)]*)[^)]*\)/gi, '').replace(/\s+/g, ' ').trim() || 'Gamepad';
-/** Eye Camera's choice that asks to use the cameras, so they can be listed (the browser hides them until then). */
+/** Camera's choice that asks to use the cameras, so they can be listed (the browser hides them until then). */
 export const ALLOW_CAMERAS = 'allow-cameras';
 const cameraName = (camera, i) => (camera.label || `Camera ${i + 1}`).replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i, '');
 
@@ -193,7 +204,7 @@ export function menuItems(state, env) {
     id,
     label,
     icon,
-    group: { open: state.groups.includes(id), items: ids.map((setting) => settings[setting]).filter(Boolean), ...extra },
+    group: { open: state.groups.includes(id), items: ids.map((setting) => (typeof setting === 'string' ? settings[setting] : setting)).filter(Boolean), ...extra },
   });
   const input = env.input ?? 'mk';
   const controlsOpen = state.groups.includes('controls');
@@ -204,17 +215,13 @@ export function menuItems(state, env) {
         'gamepad',
         'aimSensitivity',
         'invertY',
-        'gyroMode',
-        'findGyro',
-        'gyroSensitivity',
+        group('gyroGroup', 'Gyro Aiming', state.gyroMode !== 'off' && env.gyro?.name ? 'gyroOn' : 'gyroOff', ['gyroMode', 'gyroSensitivity'] /* (Find Gyro Controller hidden: the pads have been found without it; 'findGyro' still works) */),
         'camera',
-        'calibrate',
-        'eyeMode',
-        'eyeSensitivity',
-        'eyeSmoothing',
+        group('eyeGroup', 'Eye Aiming', state.eyeMode !== 'off' && env.eye?.calibrated && state.camera ? 'eyeOn' : 'eyeOff', ['eyeMode', 'calibrate', 'eyeSensitivity', 'eyeSmoothing']),
+        group('headGroup', 'Head Tracking', state.headMode !== 'off' && state.camera ? 'headOn' : 'headOff', ['headMode', 'calibrateHead', 'headParallax', 'headWindow']),
       ]),
     },
-    group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'vsync', 'xrResolution']),
+    group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'gameFov', 'vsync', 'xrResolution']),
     group('accessibility', 'Accessibility', 'accessibility', ['handedness', 'turning', 'movement', 'sightPins', 'arrowPath', 'volume', 'vibration', 'textSize', 'controllerGuide']),
   ].map((item) => (item.id === 'controls' ? { ...item, group: { ...item.group, guide: controlsOpen ? controlsGuide(input, controlsFor(state.handedness)) : null } } : item));
 }
@@ -223,11 +230,15 @@ function settingsById(state, env) {
   const screenStereo = SCREEN_STEREO_VIEWS.includes(state.view);
   const pads = env.gamepads ?? [];
   const gyro = env.gyro ?? {};
-  const eye = env.eye ?? {};
   const hidden = (env.cameras ?? []).some((c) => !c.deviceId);
   const cameras = (env.cameras ?? []).filter((c) => c.deviceId);
   const currentPad = state.gamepad === 'auto' ? null : pads.find((p) => p.id === state.gamepad);
   const camera = cameras.findIndex((c) => c.deviceId === state.camera);
+  // the camera's two uses, each turned on by itself: Eye Tracking (then its calibration and Eye Aiming) and Head Tracking
+  const headCamera = camera >= 0;
+  const headTracking = headCamera && state.headMode !== 'off' && Boolean(state.headMode);
+  const eye = { ...(env.eye ?? {}), calibrated: camera >= 0 && Boolean(env.eye?.calibrated) };
+  const eyeAiming = eye.calibrated && state.eyeMode !== 'off';
   const items = [
     // --- Game ---
     {
@@ -283,14 +294,14 @@ function settingsById(state, env) {
     { id: 'invertY', label: `Invert Look Y: ${onOff(state.invertY)}`, icon: 'crosshair', title: 'Up on the mouse or right stick looks down' },
     {
       id: 'gyroMode',
-      label: `Gyro Aim: ${gyro.name ? GYRO_LABELS[state.gyroMode] : 'No Gyro Found'}`,
+      label: `Gyro Aiming: ${gyro.name ? GYRO_LABELS[state.gyroMode] : 'No Gyro Found'}`,
       icon: state.gyroMode !== 'off' && gyro.name ? 'gyroOn' : 'gyroOff',
       disabled: !gyro.name,
       dropdown: gyro.name ? dropdown(state, 'gyroMode', GYRO_MODES.map((m) => ({ value: m, label: GYRO_LABELS[m], icon: m === 'off' ? 'gyroOff' : 'gyroOn' })), state.gyroMode) : undefined,
       title: gyro.name
         ? "Turn the controller to aim: While Drawn, only with the bow drawn (L2 held); Always, all the time"
         : gyro.supported
-          ? 'No gyro found in a gamepad: press Find Gyro Controller (a PlayStation, PS4-style or Switch Pro controller; not one in Xbox mode)'
+          ? 'No gyro found in a gamepad (a PlayStation, PS4-style or Switch Pro controller; not one in Xbox mode)'
           : "This browser can't read a gamepad's gyro (it needs WebHID: Chrome or Edge on a computer)",
     },
     {
@@ -312,7 +323,7 @@ function settingsById(state, env) {
     },
     {
       id: 'camera',
-      label: `Eye Camera: ${camera >= 0 ? cameraName(cameras[camera], camera) : 'None'}`,
+      label: `Camera: ${camera >= 0 ? cameraName(cameras[camera], camera) : 'None'}`,
       icon: 'camera',
       dropdown: dropdown(
         state,
@@ -326,24 +337,24 @@ function settingsById(state, env) {
         ],
         camera >= 0 ? state.camera : '',
       ),
-      title: env.cameraError ?? 'The webcam facing you that watches your eyes, for Eye Aim (choosing one asks to use it)',
+      title: env.cameraError ?? 'The webcam facing you, for Eye Tracking and Head Tracking (choosing one asks to use it; each is turned on below)',
     },
     {
       id: 'calibrate',
-      label: eye.calibrated ? `Calibrate Eye Aim: ±${Math.round(eye.error)} px` : 'Calibrate Eye Aim: Not Yet',
+      label: env.eye?.calibrated ? `Calibrate Eye Aiming: ±${Math.round(env.eye.error)} px` : 'Calibrate Eye Aiming: Not Yet',
       icon: 'calibrate',
       disabled: camera < 0,
-      title: camera < 0 ? 'Choose an Eye Camera first' : 'Look at red dots round the screen until the game has learned where you look (about 10 s). Key: C',
+      title: camera < 0 ? 'Choose a Camera first' : 'Look at red dots round the screen until the game has learned where you look (about 10 s). Key: C',
     },
     {
       id: 'eyeMode',
-      label: `Eye Aim: ${EYE_LABELS[eye.calibrated ? state.eyeMode : 'off'] ?? 'Off'}`,
-      icon: state.eyeMode !== 'off' && eye.calibrated ? 'eyeOn' : 'eyeOff',
-      disabled: !eye.calibrated,
-      dropdown: eye.calibrated ? dropdown(state, 'eyeMode', EYE_MODES.map((m) => ({ value: m, label: EYE_LABELS[m], icon: m === 'off' ? 'eyeOff' : 'eyeOn' })), state.eyeMode) : undefined,
-      title: eye.calibrated
-        ? 'Experimental. Like a gyro: the view turns toward where you look, bringing it to the middle. While Drawn, only with the bow drawn; Always, all the time. The arrow still flies where the bow points'
-        : 'Choose an Eye Camera and Calibrate Eye Aim first',
+      label: `Eye Aiming: ${EYE_LABELS[eyeAiming ? state.eyeMode : 'off'] ?? 'Off'}`,
+      icon: eyeAiming ? 'eyeOn' : 'eyeOff',
+      disabled: camera < 0,
+      dropdown: camera >= 0 ? dropdown(state, 'eyeMode', EYE_MODES.map((m) => ({ value: m, label: EYE_LABELS[m], icon: m === 'off' ? 'eyeOff' : 'eyeOn' })), eyeAiming ? state.eyeMode : 'off') : undefined,
+      title: camera >= 0
+        ? 'Experimental. Like a gyro: the view turns toward where you look, bringing it to the middle. While Drawn, only with the bow drawn; Always, all the time. The arrow still flies where the bow points (turned on the first time, it calibrates first)'
+        : 'Choose a Camera first',
     },
     {
       id: 'eyeSensitivity',
@@ -351,7 +362,7 @@ function settingsById(state, env) {
       icon: 'eyeOn',
       slider: { ...EYE_SENSITIVITY, value: state.eyeSensitivity },
       disabled: !eye.calibrated,
-      title: eye.calibrated ? 'How fast the view turns toward where you look (more: quicker). How steadily the blue ring follows your eyes is Eye Smoothing' : 'Calibrate Eye Aim first',
+      title: eye.calibrated ? 'How fast the view turns toward where you look (more: quicker). How steadily the blue ring follows your eyes is Eye Smoothing' : 'Calibrate Eye Aiming first',
     },
     {
       id: 'eyeSmoothing',
@@ -359,7 +370,43 @@ function settingsById(state, env) {
       icon: 'smoothing',
       slider: { ...EYE_SMOOTHING, value: state.eyeSmoothing },
       disabled: !eye.calibrated,
-      title: eye.calibrated ? 'How steadily the blue ring (where you look) follows your eyes: more, steadier but slower to catch up; less, quicker but jittery. It steers the view, so a steadier ring turns it more smoothly' : 'Calibrate Eye Aim first',
+      title: eye.calibrated ? 'How steadily the blue ring (where you look) follows your eyes: more, steadier but slower to catch up; less, quicker but jittery. It steers the view, so a steadier ring turns it more smoothly' : 'Calibrate Eye Aiming first',
+    },
+    {
+      id: 'headMode',
+      label: `Head Tracking: ${HEAD_LABELS[headTracking ? state.headMode : 'off']}`,
+      icon: headTracking ? 'headOn' : 'headOff',
+      disabled: !headCamera,
+      dropdown: headCamera ? dropdown(state, 'headMode', HEAD_MODES.map((m) => ({ value: m, label: HEAD_LABELS[m], icon: m === 'off' ? 'headOff' : 'headOn' })), state.headMode) : undefined,
+      title: headCamera
+        ? 'Experimental. The in-game camera follows your head: lean to look round things. Move: it goes where your head goes. Window: the screen also acts as a real window (lean in to see more of the world through it). R3 or the right button: where your head is now becomes home'
+        : 'Choose a Camera first',
+    },
+    {
+      id: 'calibrateHead',
+      label: `Calibrate Head Tracking: ${env.head?.calibrated ? 'Done' : 'Not Yet'}`,
+      icon: 'calibrate',
+      disabled: !headCamera,
+      title: headCamera ? 'Set your home position and lean each way, so the game knows which way your head goes and how far (about 20 s). Key: H' : 'Choose a Camera first',
+    },
+    {
+      id: 'headParallax',
+      label: `Head Parallax: ${percent(state.headParallax)}`,
+      icon: 'headOn',
+      slider: { ...HEAD_PARALLAX, value: state.headParallax },
+      disabled: !headTracking,
+      title: headTracking ? 'How far the in-game camera moves for a move of your head: 100%, as far; more, further' : 'Turn Head Tracking on first',
+    },
+    {
+      id: 'headWindow',
+      label: `Window Depth: ${windowDistanceText(state.headWindow)}`,
+      icon: 'headOn',
+      slider: { ...HEAD_WINDOW, value: state.headWindow },
+      disabled: !(headTracking && state.headMode === 'window'),
+      title:
+        headTracking && state.headMode === 'window'
+          ? "Window: where the screen's window sits in the world. Nearer things move as in Move; farther ones pivot about it, shifting with your head as through a real window. Screen: a real window at the screen itself"
+          : 'Set Head Tracking to Window first',
     },
     // --- Display ---
     {
@@ -424,6 +471,17 @@ function settingsById(state, env) {
       color: { value: state.solidColor ?? SOLID_BACKGROUND },
       disabled: state.background !== 'solid',
       title: state.background === 'solid' ? 'The colour behind everything (and the haze in the distance)' : 'Needs Background: Solid',
+    },
+    {
+      id: 'gameFov',
+      label: `Field of View: ${state.gameFov}°`,
+      icon: 'display',
+      slider: { ...GAME_FOV, value: state.gameFov },
+      disabled: headTracking && state.headMode === 'window',
+      title:
+        headTracking && state.headMode === 'window'
+          ? "Head Tracking's Window takes the view from your display (its size and your distance from it)"
+          : "The game camera's view, top to bottom (wider sees more, smaller). Drawing the bow narrows it",
     },
     {
       id: 'vsync',
@@ -512,6 +570,7 @@ function labelSets(env) {
     gyro: { supported: true, name: 'DualSense (USB)' },
     cameras: [{ deviceId: 'x', label: 'Logi C270 HD WebCam' }],
     eye: { calibrated: true, error: 188 },
+    head: { calibrated: true },
   };
   for (const flag of [false, true])
     for (const background of BACKGROUNDS)
@@ -520,7 +579,7 @@ function labelSets(env) {
           for (const eyeMode of EYE_MODES) {
             const state = {
               groups: [], dropdowns: [], sightPins: flag, clearArmed: flag, gamepad: flag ? 'Wireless Controller Pro' : 'auto', aimSensitivity: AIM_SENSITIVITY.max,
-              invertY: flag, gyroMode, gyroSensitivity: GYRO_SENSITIVITY.max, camera: flag ? 'x' : '', eyeMode, eyeSensitivity: EYE_SENSITIVITY.max, eyeSmoothing: EYE_SMOOTHING.max, view,
+              invertY: flag, gyroMode, gyroSensitivity: GYRO_SENSITIVITY.max, camera: flag ? 'x' : '', eyeMode, eyeSensitivity: EYE_SENSITIVITY.max, eyeSmoothing: EYE_SMOOTHING.max, headMode: flag ? 'window' : 'move', headParallax: HEAD_PARALLAX.max, headWindow: HEAD_WINDOW.max, gameFov: GAME_FOV.max, view,
               stereoDepth: STEREO_DEPTH.max, stereoConvergence: STEREO_CONVERGENCE.max, background, skybox: flag ? 'day' : 'stars', solidColor: '#ffffff', vsync: flag, xrResolution: 1, volume: 1, vibration: VIBRATION.max,
               textSize: TEXT_SIZE.max, controllerGuide: flag, handedness: flag ? 'left' : 'right', turning: flag ? 'snap' : 'smooth', arrowPath: flag, movement: flag ? 'teleport' : 'smooth',
             };
@@ -534,6 +593,7 @@ function labelSets(env) {
   labels.add('Find Gyro Controller: No Gyro in It');
   labels.add('Gyro Controller: PS4-Style Controller');
   for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
+  for (const name of ['Gyro Aiming', 'Eye Aiming', 'Head Tracking']) labels.add(name);
   for (const c of COURSES) labels.add(`Course: ${c.name}`);
   return { labels: [...labels], sliderNames: [...sliderNames] };
 }

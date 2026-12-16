@@ -1,4 +1,4 @@
-// Eye Aim's calibration: from samples of the tracker's features taken while the player looked at
+// Eye Aiming's calibration: from samples of the tracker's features taken while the player looked at
 // known points on the screen, a mapping from the features to where on the screen they look. Points
 // are shares of the view (0..1), so a mapping holds at any window size, though it's best used in the
 // window it was made in.

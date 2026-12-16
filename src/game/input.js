@@ -76,7 +76,7 @@ export class Input {
         this.mouse.blocked = false;
       }
       if (e.button === 2 && this.mouse.left) this.mouse.blocked = true;
-      else if (e.button === 2) this.mouse.recenter = true; // (not drawing: recentre Gyro / Eye Aim)
+      else if (e.button === 2) this.mouse.recenter = true; // (not drawing: recentre Gyro / Eye Aiming)
     };
     this.onUp = (e) => {
       if (e.button === 0) {

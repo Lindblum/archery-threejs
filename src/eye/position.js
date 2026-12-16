@@ -1,4 +1,4 @@
-// Whether the head is where Eye Aim can track it well: the setup before calibrating and the warning
+// Whether the head is where Eye Aiming can track it well: the setup before calibrating and the warning
 // while the dots run. The player sits as they'll play; only the tracker's limits ask them to move:
 // too near or too far, or the eyes near the picture's edge. (The calibration follows the head, so
 // no particular place is needed; the last calibration's place is shown only as a reminder.)
@@ -23,7 +23,7 @@ export function loadSeat(camera) {
 
 /**
  * Sets `latest` (the tracker's frame) as the player's place for `camera`, its distance made with
- * Camera FoV `fov` (kept with it, so a later FoV puts it right); the seat, or null.
+ * Webcam FoV `fov` (kept with it, so a later FoV puts it right); the seat, or null.
  */
 export function saveSeat(camera, latest, fov) {
   if (!camera || !latest?.face || !latest.outline) return null;
@@ -37,7 +37,7 @@ export function saveSeat(camera, latest, fov) {
 }
 
 /**
- * Where `seat`'s head is (cm) with Camera FoV `fov` now: its distance rescaled from the FoV it was set
+ * Where `seat`'s head is (cm) with Webcam FoV `fov` now: its distance rescaled from the FoV it was set
  * with (one set before there was a FoV: MediaPipe's own distance); or null.
  */
 export function seatPlace(seat, fov, aspect = 16 / 9) {

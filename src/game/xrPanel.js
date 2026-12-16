@@ -91,11 +91,12 @@ function sliderValueAt(item, r, px) {
 }
 
 function panelWidth(title, labels, choices, sliderLabels, minWidth = 560) {
-  const button = OPTION_INDENT + INSET + ICON + ICON_GAP + Math.max(0, ...labels.map(labelWidth)) + ICON_GAP + TRAILING + INSET;
-  const slider = OPTION_INDENT + Math.max(0, ...sliderLabels.map((l) => INSET + ICON + ICON_GAP + labelWidth(l) + 24 + TRACK + KNOB + INSET));
+  // (as deep as the deepest settings: a group's group, Controls' submenus)
+  const button = 2 * OPTION_INDENT + INSET + ICON + ICON_GAP + Math.max(0, ...labels.map(labelWidth)) + ICON_GAP + TRAILING + INSET;
+  const slider = 2 * OPTION_INDENT + Math.max(0, ...sliderLabels.map((l) => INSET + ICON + ICON_GAP + labelWidth(l) + 24 + TRACK + KNOB + INSET));
   const choiceWidth = ({ label, icon }) => textWidth(label, OPTION_FONT) + (icon ? OPTION_ICON + OPTION_ICON_GAP : 0);
   const choice = 2 * INSET + CHECK + 10 + Math.max(0, ...choices.map(choiceWidth));
-  const choiceRow = 2 * OPTION_INDENT + 2 * choice + OPTION_GAP;
+  const choiceRow = 3 * OPTION_INDENT + 2 * choice + OPTION_GAP;
   const titleRow = TOGGLE + 24 + textWidth(title, TITLE_FONT);
   return Math.ceil(Math.max(2 * PAD + Math.max(button, slider, choiceRow, titleRow), minWidth));
 }
