@@ -45,6 +45,7 @@ const BODY = 0.35; // the player's radius, against walls and trunks
 const WALK = 3.8;
 const RUN = 6.5;
 const WALK_DRAWN = 1.6;
+const TAP_REACH = 80; // m: a tap farther off than this walks nowhere
 const PATH_POINTS = 300; // the arrow path's most points, one each 1/60 s of flight (5 s)
 const PATH_SKIP = 1.5; // m of it not drawn (in front of the eyes)
 export const FOV = 72; // (the default: Display → Field of View sets it)
@@ -156,8 +157,10 @@ export class Game {
     this.onResize = () => this.resize();
     window.addEventListener('resize', this.onResize);
     this.onClick = () => {
-      if (!this.paused && this.active) this.input.lock();
+      if (!this.paused && this.active && this.pointerType !== 'touch') this.input.lock(); // (touch aims without the lock)
     };
+    this.onPointerType = (e) => (this.pointerType = e.pointerType);
+    this.canvas.addEventListener('pointerdown', this.onPointerType, true);
     this.canvas.addEventListener('click', this.onClick);
     this.onLockChange = () => {
       if (!this.input.locked && this.active && !this.paused) this.emit('lockLost');
@@ -203,6 +206,7 @@ export class Game {
     this.renderer.setAnimationLoop(null);
     window.removeEventListener('resize', this.onResize);
     this.canvas.removeEventListener('click', this.onClick);
+    this.canvas.removeEventListener('pointerdown', this.onPointerType, true);
     document.removeEventListener('pointerlockchange', this.onLockChange);
     this.input.dispose();
     this.creak?.stop();
@@ -341,6 +345,7 @@ export class Game {
   toStart() {
     const s = this.course.start;
     this.player.pos.set(s.x, s.y ?? 0, s.z);
+    this.walkTarget = null;
     this.player.yaw = (s.yaw ?? 0) * DEG;
     this.player.pitch = 0;
   }
@@ -473,6 +478,7 @@ export class Game {
       }
       if (!xr) {
         this.look(intent, gyro, dt);
+        if (intent.tap) this.walkTo(intent.tap);
         this.walk(intent, dt);
         this.updateBow(intent, dt, r.phase === 'playing' || r.phase === 'practice');
       }
@@ -712,11 +718,48 @@ export class Game {
     p.pitch = clamp(p.pitch, -80 * DEG, 80 * DEG);
   }
 
+  /**
+   * A tap on the view (touch): if it points at the floor you stand on, with nothing in the way, walk
+   * there (walk() takes you, till you arrive, are stopped, or walk with the keys or a stick).
+   */
+  walkTo({ x, y }) {
+    const rect = this.canvas.getBoundingClientRect();
+    let u = (x - rect.left) / rect.width;
+    // (3D: SBS: each half is a whole view)
+    if (this.settings.view === 'sbs' || this.settings.view === 'sbsFull') u = (u * 2) % 1;
+    const ndc = new THREE.Vector2(u * 2 - 1, 1 - ((y - rect.top) / rect.height) * 2);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const { origin, direction } = this.raycaster.ray;
+    const floor = this.player.pos.y;
+    if (direction.y > -1e-3) return;
+    const d = (origin.y - floor) / -direction.y;
+    if (d > TAP_REACH) return;
+    const at = origin.clone().addScaledVector(direction, d);
+    const above = at.clone().setY(floor + 0.05);
+    if (this.arrows.firstHit(origin, above, this.world)) return; // (a target, a wall, a bank… in the way)
+    this.walkTarget = { x: at.x, z: at.z };
+  }
+
   /** Walks the player by `intent.move`, facing `yaw` (the view's, or in XR the head's), then out of whatever it walked into. */
   walk(intent, dt, yaw = this.player.yaw) {
     const p = this.player;
     const { x, y } = intent.move;
     const len = Math.hypot(x, y);
+    // a tap's walk: toward where it pointed, given up for the keys or a stick, on arriving, or stopped
+    let aim = null;
+    if (this.walkTarget && len > 0) this.walkTarget = null;
+    if (this.walkTarget && dt > 0) {
+      const dx = this.walkTarget.x - p.pos.x;
+      const dz = this.walkTarget.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      const step = Math.min(d, (this.bowState.raise > 0.3 ? WALK_DRAWN : WALK) * dt);
+      if (d < 0.05) this.walkTarget = null;
+      else {
+        p.pos.x += (dx / d) * step;
+        p.pos.z += (dz / d) * step;
+        aim = { x: p.pos.x, z: p.pos.z, step };
+      }
+    }
     if (len > 0) {
       const speed = this.bowState.raise > 0.3 ? WALK_DRAWN : intent.run ? RUN : WALK;
       const s = (speed * dt * Math.min(1, len)) / len;
@@ -778,6 +821,8 @@ export class Game {
     // the course's bounds (on the range, the shooting box: not over the line)
     p.pos.x = clamp(p.pos.x, b.minX + EDGE, b.maxX - EDGE);
     p.pos.z = clamp(p.pos.z, b.minZ + EDGE, b.maxZ - EDGE);
+    // (the tap's walk, pushed back more than half its step: as far as it goes)
+    if (aim && Math.hypot(p.pos.x - aim.x, p.pos.z - aim.z) > aim.step * 0.5) this.walkTarget = null;
   }
 
   /** The bow: raised, pulled, loosed or let down, as the intent says (see the top of the file). */
@@ -823,7 +868,7 @@ export class Game {
     // full draw: held long, the arms tire and the aim wanders
     b.full = b.pull >= 1 ? b.full + dt : 0;
     const tire = Math.max(0, b.full - TIRE_AFTER);
-    const amp = b.raise * (0.07 + 0.35 * (1 - b.pull) * b.pull + Math.min(1.4, tire * 0.35));
+    const amp = (this.settings.bowSway ?? 1) * b.raise * (0.07 + 0.35 * (1 - b.pull) * b.pull + Math.min(1.4, tire * 0.35)); // (× Accessibility → Bow Sway)
     const s = this.sway;
     s.t += dt;
     s.yaw = amp * (Math.sin(s.t * 1.3) * 0.6 + Math.sin(s.t * 2.9 + 1) * 0.4);
@@ -893,6 +938,10 @@ export class Game {
     }
     if (hit.kind === 'wood' || hit.kind === 'stone') {
       playHit('wood', hit.kind === 'stone' ? 0.8 : 1);
+      return;
+    }
+    if (hit.kind === 'straw') {
+      playHit('target', 0.6);
       return;
     }
     if (hit.kind === 'hedge') {

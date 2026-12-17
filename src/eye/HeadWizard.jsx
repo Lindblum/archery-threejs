@@ -16,7 +16,7 @@
 // The map shows the game camera's frustum, in Move or Window (switched here too, with Head
 // Parallax and Window Depth), to see what a lean does.
 //
-// Keys: Space / Enter (or the pad's A) go on, R (or X) redoes, Esc (or B) cancels; R3, Set Head Position.
+// Keys: Space / Enter (or the pad's A) go on, R (or X) redoes, Esc (or B) goes back; R3, Set Head Position.
 
 import { useEffect, useRef, useState } from 'react';
 import { playScore, playTick } from '../sound.js';
@@ -576,7 +576,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
           )}
           <button className="menu-btn" onClick={cancel}>
             <Icon name="calCancel" />
-            Cancel
+            Back
           </button>
         </div>
       </div>

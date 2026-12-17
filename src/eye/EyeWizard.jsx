@@ -17,7 +17,7 @@
 // their place (position.js, per camera): a dashed oval marks it, solid when they're back in it (before
 // one's set, roughly where they sat for the last calibration). A reminder only: Start needs neither. While the dots run, a warning if the head leaves those limits.
 //
-// Keys: Space / Enter (or the pad's A) go on, R (or X) redoes, Esc (or B) cancels.
+// Keys: Space / Enter (or the pad's A) go on, R (or X) redoes, Esc (or B) goes back.
 
 import { useEffect, useRef, useState } from 'react';
 import { CALIBRATION_POINTS, GazeFilter, fitCalibration, predictGaze, usableCalibration } from './calibration.js';
@@ -553,7 +553,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
             )}
             <button className="menu-btn" onClick={cancel}>
               <Icon name="calCancel" />
-              Cancel
+              Back
             </button>
           </div>
         </div>

@@ -1,6 +1,6 @@
 // Arrows in flight: each falls under gravity, turned along its flight, and is checked each frame
 // along the stretch it travelled against the targets' faces and bosses, the trees, the walls
-// (hedges, stone, the tower's deck), the earth banks and the ground. Where it strikes it sticks, its tip sunk in (in a target, it moves with it), and
+// (hedges, stone, the tower's deck), the hay bales, the earth banks and the ground. Where it strikes it sticks, its tip sunk in (in a target, it moves with it), and
 // stays for the rest of the round: arrows are only gathered up when a new round starts.
 
 import * as THREE from 'three';
@@ -38,6 +38,36 @@ const FORWARD = new THREE.Vector3(0, 0, -1);
 const a = new THREE.Vector3();
 const b = new THREE.Vector3();
 const dir = new THREE.Vector3();
+
+
+/** Where (0–1) the stretch l0→l1 first enters an upright cylinder about the origin (radius r, from
+ * -half to half in y), or null; a stretch starting inside it doesn't count. */
+function cylinderHit(l0, l1, r, half) {
+  const inside = (p) => p.x * p.x + p.z * p.z <= r * r && Math.abs(p.y) <= half;
+  if (inside(l0)) return null;
+  let best = null;
+  const dx = l1.x - l0.x;
+  const dy = l1.y - l0.y;
+  const dz = l1.z - l0.z;
+  // the round side
+  const qa = dx * dx + dz * dz;
+  const qb = 2 * (l0.x * dx + l0.z * dz);
+  const qc = l0.x * l0.x + l0.z * l0.z - r * r;
+  const disc = qb * qb - 4 * qa * qc;
+  if (qa > 1e-9 && qc > 0 && disc >= 0) {
+    const t = (-qb - Math.sqrt(disc)) / (2 * qa);
+    if (t >= 0 && t <= 1 && Math.abs(l0.y + dy * t) <= half) best = t;
+  }
+  // the ends
+  for (const y of [-half, half]) {
+    if (Math.abs(dy) < 1e-9 || (l0.y - y) * (l1.y - y) > 0) continue;
+    const t = (y - l0.y) / dy;
+    const x = l0.x + dx * t;
+    const z = l0.z + dz * t;
+    if (t >= 0 && t <= 1 && x * x + z * z <= r * r && (best === null || t < best)) best = t;
+  }
+  return best;
+}
 
 export class Arrows {
   constructor(scene) {
@@ -172,6 +202,15 @@ export class Arrows {
         t1 = Math.min(t1, Math.max(ta, tb));
       }
       if (t0 <= t1 && t0 <= 1) take({ t: t0, kind: w.kind });
+    }
+    // the hay bales: lying cylinders (radius 0.75, 1.3 long), struck on the round side or an end
+    for (const bale of world.bales ?? []) {
+      if (Math.min(p0.x, p1.x) > bale.x + 1.5 || Math.max(p0.x, p1.x) < bale.x - 1.5) continue;
+      if (Math.min(p0.z, p1.z) > bale.z + 1.5 || Math.max(p0.z, p1.z) < bale.z - 1.5) continue;
+      const l0 = p0.clone().applyMatrix4(bale.toLocal);
+      const l1 = p1.clone().applyMatrix4(bale.toLocal);
+      const t = cylinderHit(l0, l1, 0.75, 0.65);
+      if (t !== null) take({ t, kind: 'straw' });
     }
     // the earth banks (half ellipsoids)
     for (const bank of world.banks ?? []) {

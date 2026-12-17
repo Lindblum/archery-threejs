@@ -42,6 +42,7 @@ import {
   STEREO_DEPTH,
   TEXT_SIZE,
   VIBRATION,
+  BOW_SWAY,
   VOLUME,
   XR_RESOLUTION,
   availableViews,
@@ -73,6 +74,7 @@ const SLIDERS = {
   xrResolution: XR_RESOLUTION,
   volume: VOLUME,
   vibration: VIBRATION,
+  bowSway: BOW_SWAY,
   textSize: TEXT_SIZE,
 };
 const DEFAULTS = {
@@ -269,6 +271,7 @@ export default function App() {
       turning: settings.turning,
       movement: settings.movement,
       arrowPath: settings.arrowPath,
+      bowSway: settings.bowSway,
       xrResolution: settings.xrResolution,
     });
   }, [settings, gyro, calibrations, inXR]);

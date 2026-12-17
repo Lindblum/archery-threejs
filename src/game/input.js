@@ -7,6 +7,8 @@
 // Bow controls:
 //   Mouse: hold the left button to raise the bow and pull back; let go to loose. The right button
 //     lets the bow down (no shot) until the left is let go.
+//   Touch: as the mouse: press to raise the bow and pull back, drag to turn, lift to loose. Two
+//     fingers turn without drawing (and let a drawn bow down); a quick tap walks to where it points.
 //   Gamepad: hold L2 to raise the bow; with it up, hold R2 to pull back; let go of R2 to loose.
 //     Let go of L2 first and the bow comes down, no shot.
 
@@ -34,6 +36,8 @@ const LEFT = 14;
 const RIGHT = 15;
 
 const MOUSE_DEG_PER_PX = 0.11;
+const TAP_MS = 300; // a touch lifted this soon…
+const TAP_PX = 12; // …having moved no farther is a tap (walk there), not a draw
 const STICK_YAW_DPS = 200;
 const STICK_PITCH_DPS = 130;
 
@@ -47,6 +51,10 @@ export class Input {
     this.element = element;
     this.keys = new Set();
     this.mouse = { dx: 0, dy: 0, left: false, blocked: false };
+    // touches on the view: { at (id → last { x, y }), draw (one finger down), two (a second came:
+    // turning only, till all are lifted), start, startAt, moved, tap (a tap's { x, y }, read once),
+    // letDown (a tap or a second finger: the bow down, no shot, once) }
+    this.touch = { at: new Map(), draw: false, two: false, start: null, startAt: 0, moved: 0, tap: null, letDown: false };
     this.padWas = [];
     this.held = {};
     this.padId = 'auto';
@@ -87,6 +95,48 @@ export class Input {
     this.onLock = () => {
       if (document.pointerLockElement !== element) this.mouse.left = false;
     };
+    this.onTouchDown = (e) => {
+      if (e.pointerType !== 'touch') return;
+      e.preventDefault();
+      element.setPointerCapture?.(e.pointerId);
+      const t = this.touch;
+      t.at.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (t.at.size === 1) {
+        t.draw = true;
+        t.two = false;
+        t.start = { x: e.clientX, y: e.clientY };
+        t.startAt = performance.now();
+        t.moved = 0;
+      } else {
+        t.two = true;
+        t.letDown = true;
+      }
+    };
+    this.onTouchMove = (e) => {
+      const t = this.touch;
+      const was = e.pointerType === 'touch' && t.at.get(e.pointerId);
+      if (!was) return;
+      const dx = e.clientX - was.x;
+      const dy = e.clientY - was.y;
+      t.at.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      t.moved += Math.abs(dx) + Math.abs(dy);
+      // (one finger, as the mouse; two, their average)
+      const share = t.two ? 1 / Math.max(2, t.at.size) : 1;
+      this.mouse.dx += dx * share;
+      this.mouse.dy += dy * share;
+    };
+    this.onTouchUp = (e) => {
+      const t = this.touch;
+      if (e.pointerType !== 'touch' || !t.at.has(e.pointerId)) return;
+      t.at.delete(e.pointerId);
+      if (t.at.size) return;
+      if (!t.two && e.type === 'pointerup' && t.moved < TAP_PX && performance.now() - t.startAt < TAP_MS) {
+        t.tap = { x: e.clientX, y: e.clientY };
+        t.letDown = true;
+      }
+      if (e.type === 'pointercancel') t.letDown = true;
+      t.draw = t.two = false;
+    };
     this.noMenu = (e) => e.preventDefault();
     window.addEventListener('keydown', this.onKey);
     window.addEventListener('keyup', this.onKey);
@@ -96,6 +146,10 @@ export class Input {
     document.addEventListener('mouseup', this.onUp);
     document.addEventListener('pointerlockchange', this.onLock);
     element.addEventListener('contextmenu', this.noMenu);
+    element.addEventListener('pointerdown', this.onTouchDown);
+    element.addEventListener('pointermove', this.onTouchMove);
+    element.addEventListener('pointerup', this.onTouchUp);
+    element.addEventListener('pointercancel', this.onTouchUp);
   }
 
   dispose() {
@@ -107,6 +161,10 @@ export class Input {
     document.removeEventListener('mouseup', this.onUp);
     document.removeEventListener('pointerlockchange', this.onLock);
     this.element.removeEventListener('contextmenu', this.noMenu);
+    this.element.removeEventListener('pointerdown', this.onTouchDown);
+    this.element.removeEventListener('pointermove', this.onTouchMove);
+    this.element.removeEventListener('pointerup', this.onTouchUp);
+    this.element.removeEventListener('pointercancel', this.onTouchUp);
   }
 
   get locked() {
@@ -152,13 +210,16 @@ export class Input {
     const pad = this.findPad();
     this.pad = pad;
     const k = this.keys;
+    const t = this.touch;
+    const touchDraw = t.draw && !t.two;
     const intent = {
       move: { x: (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0), y: (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0) },
       run: k.has('ShiftLeft') || k.has('ShiftRight'),
       look: { yaw: 0, pitch: 0 },
-      draw: this.mouse.left && !this.mouse.blocked,
-      pull: this.mouse.left && !this.mouse.blocked,
-      cancel: this.mouse.blocked, // (the right button: let down, no shot)
+      draw: (this.mouse.left && !this.mouse.blocked) || touchDraw,
+      pull: (this.mouse.left && !this.mouse.blocked) || touchDraw,
+      cancel: this.mouse.blocked || t.letDown, // (the right button, a tap or a second finger: let down, no shot)
+      tap: t.tap, // (a tap on the view: { x, y } in the page, to walk to)
       recenter: Boolean(this.mouse.recenter), // (the right button, not drawing; or R3)
       source: 'mouse',
       pad,
@@ -169,6 +230,8 @@ export class Input {
     intent.look.pitch -= this.mouse.dy * mouseScale * invert;
     this.mouse.dx = this.mouse.dy = 0;
     this.mouse.recenter = false;
+    t.tap = null;
+    t.letDown = false;
     if (!pad) {
       this.padWas = [];
       return intent;

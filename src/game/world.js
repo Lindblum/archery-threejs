@@ -829,6 +829,7 @@ export function buildWorld(scene) {
     targets: [],
     trees: [],
     walls: [],
+    bales: [],
     banks: [],
     sun,
     group: null,
@@ -1090,12 +1091,15 @@ export function buildWorld(scene) {
 
     // hay bales (scenery)
     const baleGeo = new THREE.CylinderGeometry(0.75, 0.75, 1.3, 24);
+    world.bales = [];
     for (const [bx, bz, turn] of course.bales ?? []) {
       const bale = new THREE.Mesh(baleGeo, [baleMat, baleEndMat, baleEndMat]); // (the side, then the two ends)
       bale.rotation.set(0, turn, Math.PI / 2);
       bale.position.set(bx, 0.75, bz);
       bale.castShadow = bale.receiveShadow = true;
       group.add(bale);
+      bale.updateMatrixWorld(true);
+      world.bales.push({ x: bx, z: bz, toLocal: bale.matrixWorld.clone().invert() }); // (arrows.js: a cylinder, its axis local y)
     }
 
     // the targets

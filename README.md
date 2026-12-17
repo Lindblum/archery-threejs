@@ -17,14 +17,14 @@ npm run preview    # http://localhost:5278
 
 ## Controls
 
-| | Mouse / Keyboard | Gamepad |
-|---|---|---|
-| Walk (run) | W A S D (Shift) | Left stick (L3) |
-| Aim | Mouse (click the view first) | Right stick |
-| Draw, pull, loose | Hold left button, let go | Hold L2, hold R2, let go of R2 |
-| Let the bow down | Right button | Let go of L2 |
-| Recentre gyro / eyes / head | Right button (bow down) | R3 |
-| Options | Enter / Esc | Start |
+| | Mouse / Keyboard | Touch | Gamepad |
+|---|---|---|---|
+| Walk (run) | W A S D (Shift) | Tap the ground | Left stick (L3) |
+| Aim | Mouse (click the view first) | Drag; two fingers to turn without drawing | Right stick |
+| Draw, pull, loose | Hold left button, let go | Hold, lift | Hold L2, hold R2, let go of R2 |
+| Let the bow down | Right button | Add a second finger | Let go of L2 |
+| Recentre gyro / eyes / head | Right button (bow down) | — | R3 |
+| Options | Enter / Esc | The gear | Start |
 
 Full draw takes about a second (arrows leave at 82 m/s); held past 3.5 s the aim wanders. Accessibility has
 **Sight Pins** (10–50 m) and **Show Arrow Path**.

@@ -121,6 +121,7 @@ export const GAME_FOV = Object.freeze({ min: 40, max: 100, step: 2, default: 72 
 /** Accessibility → Volume, Vibration, Text Size (threejs-ui). */
 export const VOLUME = Object.freeze({ min: 0, max: 1, step: 0.1, default: 1 });
 export const VIBRATION = Object.freeze({ min: 0, max: 2, step: 0.1, default: 1 });
+export const BOW_SWAY = Object.freeze({ min: 0, max: 1, step: 0.1, default: 1 });
 export const TEXT_SIZE = Object.freeze({ min: 0.75, max: 2, step: 0.25, default: 1 });
 /** Display → 3D Depth, 3D Convergence, XR Resolution (threejs-ui). */
 export const STEREO_DEPTH = Object.freeze({ min: 0, max: 2, step: 0.1, default: 1 });
@@ -226,7 +227,7 @@ export function menuItems(state, env) {
       ]),
     },
     group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'gameFov', 'vsync', 'xrResolution']),
-    group('accessibility', 'Accessibility', 'accessibility', ['handedness', 'turning', 'movement', 'sightPins', 'arrowPath', 'volume', 'vibration', 'textSize', 'controllerGuide']),
+    group('accessibility', 'Accessibility', 'accessibility', ['handedness', 'turning', 'movement', 'sightPins', 'arrowPath', 'bowSway', 'volume', 'vibration', 'textSize', 'controllerGuide']),
     // (at the foot: each course's best round on this device, read-only)
     ...(env.topScores ? [{ id: 'topScores', well: env.topScores }] : []),
   ].map((item) => (item.id === 'controls' ? { ...item, group: { ...item.group, guide: controlsOpen ? controlsGuide(input, controlsFor(state.handedness)) : null } } : item));
@@ -535,6 +536,13 @@ function settingsById(state, env) {
       title: 'While the bow is drawn, a dashed curve where the arrow would fly if loosed now (to what it would hit)',
     },
     {
+      id: 'bowSway',
+      label: `Bow Sway: ${state.bowSway > 0 ? percent(state.bowSway) : 'Off'}`,
+      icon: 'bowSway',
+      slider: { ...BOW_SWAY, value: state.bowSway },
+      title: "How much the aim wanders while the bow's raised: a little always, more mid-draw, and growing as your arms tire at full draw (Off: perfectly steady; the shot's spread stays)",
+    },
+    {
       id: 'volume',
       label: `Volume: ${state.volume > 0 ? percent(state.volume) : 'Off'}`,
       icon: state.volume > 0 ? 'soundOn' : 'soundOff',
@@ -586,7 +594,7 @@ function labelSets(env) {
               groups: [], dropdowns: [], sightPins: flag, clearArmed: flag, gamepad: flag ? 'Wireless Controller Pro' : 'auto', aimSensitivity: AIM_SENSITIVITY.max,
               invertY: flag, gyroMode, gyroSensitivity: GYRO_SENSITIVITY.max, camera: flag ? 'x' : '', eyeMode, eyeSensitivity: EYE_SENSITIVITY.max, eyeSmoothing: EYE_SMOOTHING.max, headMode: flag ? 'window' : 'move', headParallax: HEAD_PARALLAX.max, headWindow: HEAD_WINDOW.max, gameFov: GAME_FOV.max, view,
               stereoDepth: STEREO_DEPTH.max, stereoConvergence: STEREO_CONVERGENCE.max, background, skybox: flag ? 'day' : 'stars', solidColor: '#ffffff', vsync: flag, xrResolution: 1, volume: 1, vibration: VIBRATION.max,
-              textSize: TEXT_SIZE.max, controllerGuide: flag, handedness: flag ? 'left' : 'right', turning: flag ? 'snap' : 'smooth', arrowPath: flag, movement: flag ? 'teleport' : 'smooth',
+              textSize: TEXT_SIZE.max, controllerGuide: flag, handedness: flag ? 'left' : 'right', turning: flag ? 'snap' : 'smooth', arrowPath: flag, bowSway: BOW_SWAY.max, movement: flag ? 'teleport' : 'smooth',
             };
             for (const e of [env, { ...longEnv, inRound: flag }])
               for (const item of Object.values(settingsById(state, e))) {

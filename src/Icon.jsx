@@ -31,7 +31,8 @@ import calParallaxSvg from 'lineicons/assets/svgs/regular/expand-arrow-1.svg?raw
 import calStartSvg from 'lineicons/assets/svgs/regular/play.svg?raw';
 import calApplySvg from 'lineicons/assets/svgs/regular/check.svg?raw';
 import calRedoSvg from 'lineicons/assets/svgs/regular/refresh-circle-1-clockwise.svg?raw';
-import calCancelSvg from 'lineicons/assets/svgs/regular/xmark.svg?raw';
+import calCancelSvg from 'lineicons/assets/svgs/regular/arrow-left.svg?raw';
+import bowSwaySvg from 'lineicons/assets/svgs/regular/hand-stop.svg?raw';
 
 // Lineicons ship with a fixed fill; recolour to follow the surrounding text.
 // (Sized by the CSS: --ui-icon, threejs-ui.)
@@ -283,6 +284,7 @@ const ICONS = {
   calApply: recolour(calApplySvg),
   calRedo: recolour(calRedoSvg),
   calCancel: recolour(calCancelSvg),
+  bowSway: recolour(bowSwaySvg),
 };
 
 /** An icon as a standalone SVG in a fixed colour, for drawing onto a canvas. */
