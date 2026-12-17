@@ -8,25 +8,25 @@
 // camera makes of it); the second of a pair must go the other way. A lean not made within a while is
 // skipped (its usual is kept). Then the result: each reach, whether an axis was turned round, and the
 // head's offset live by the new calibration. Apply keeps it for this camera (head.js).
-// Set Face Position (R3, or a right click on the camera's picture) makes where the head is now home,
-// kept at once (the last leans kept with it), and your face position for Calibrate Eye Aiming too
+// Set Head Position (R3, or a right click on the camera's picture) makes where the head is now home,
+// kept at once (the last leans kept with it), and your head position for Calibrate Eye Aiming too
 // (position.js: the dashed oval on the picture, solid when you're back in it).
 // The display's size and the camera's place on it are Calibrate Eye Aiming's (display.js), set here
 // too: by the fields, or on the map (drag the camera, or an edge). Window takes its view from them.
 // The map shows the game camera's frustum, in Move or Window (switched here too, with Head
 // Parallax and Window Depth), to see what a lean does.
 //
-// Keys: Space / Enter (or the pad's A) go on, R (or X) redoes, Esc (or B) cancels; R3, Set Face Position.
+// Keys: Space / Enter (or the pad's A) go on, R (or X) redoes, Esc (or B) cancels; R3, Set Head Position.
 
 import { useEffect, useRef, useState } from 'react';
 import { playScore, playTick } from '../sound.js';
-import { defaultMapView, dragDisplay, edgeCursor, mapHit, mapProjection, panMapView, zoomMapView } from './awarenessMap.js';
-import { CAMERA_FOV, CAMERA_X, CAMERA_Y, DISPLAY_HEIGHT, DISPLAY_WIDTH, cameraXLabel, cameraYLabel, cleanDisplay, loadDisplay, saveDisplay } from './display.js';
+import { defaultMapView, dragBrowser, dragDisplay, edgeCursor, mapHit, mapProjection, zoomMapView } from './awarenessMap.js';
+import { CAMERA_FOV, CAMERA_X, CAMERA_Y, DISPLAY_HEIGHT, DISPLAY_WIDTH, CAMERA_Z, CAMERA_TILT, CAMERA_PAN, cameraTiltLabel, cameraPanLabel, cameraTurn, cleanDisplay, fitAspect, loadDisplay, saveDisplay } from './display.js';
 import { DEFAULT_SIGNS, viewOffset } from './head.js';
 import { AXIS, drawHeadMap, offsetText } from './headMap.js';
 import { FOV } from '../game/Game.js';
 import { atSeat, headCheck, headPlace, loadSeat, saveSeat } from './position.js';
-import { NumberField, Pane, SliderField, drawPreview, padEdges } from './EyeWizard.jsx';
+import { NumberField, Pane, SliderField, drawPreview, headOutline, padEdges } from './EyeWizard.jsx';
 import Icon from '../Icon.jsx';
 import { GAME_FOV, HEAD_PARALLAX, HEAD_WINDOW, windowDistanceText } from '../menu.js';
 
@@ -65,7 +65,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
   game.current = { mode: mode === 'window' ? 'window' : 'move', parallax, windowDistance, fov: gameFov, aspect: innerWidth / innerHeight, display };
   const preview = useRef(null);
   const map = useRef(null);
-  const mapView = useRef({ ...defaultMapView(), target: [0, -10, -40] });
+  const mapView = useRef(defaultMapView());
   const [phase, setPhase] = useState('intro'); // 'intro' | 'steps' | 'result'
   const [face, setFace] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
@@ -97,22 +97,22 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
     playTick();
     onCancel();
   };
-  // Set Face Position: home where the head is now (on the result, the new calibration's; else kept at
-  // once, the last leans with it, or the usual), and your face position for Eye Aiming too
+  // Set Head Position: home where the head is now (on the result, the new calibration's; else kept at
+  // once, the last leans with it, or the usual), and your head position for Eye Aiming too
   const seatRef = useRef({ camera: null, seat: null });
-  const setFacePosition = () => {
+  const setHeadPosition = () => {
     const p = head.current.place;
     if (!p || phase === 'steps') return;
     playTick();
-    const seat = saveSeat(tracker.deviceId, tracker.latest, tracker.fov);
+    const seat = saveSeat(tracker.deviceId, tracker.latest, tracker.fov, headOutline(tracker.latest, tracker.video.videoWidth, tracker.video.videoHeight, displayRef.current.fov), [...p]);
     if (seat) seatRef.current = { camera: tracker.deviceId, seat };
     if (phase === 'result' && result) setResult({ ...result, home: [...p] });
     else onSave({ signs: { ...DEFAULT_SIGNS }, reach: { ...DEFAULT_REACH }, ...(previous ?? {}), home: [...p], fov: tracker.fov, at: Date.now() });
   };
   const actions = useRef({});
-  actions.current = { start, use, cancel, setFacePosition, phase, face, result };
+  actions.current = { start, use, cancel, setHeadPosition, phase, face, result };
 
-  // the map (as Calibrate Eye Aiming's): a right drag turns it, a left one pans it, or drags the camera or an edge it starts on
+  // the map (as Calibrate Eye Aiming's): a drag turns it about the display's middle, or drags the camera or an edge it starts on
   const drag = useRef(null);
   const hover = useRef(null);
   const at = (e) => {
@@ -121,7 +121,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
   };
   const cursorFor = (p, hit) => {
     if (!hit) return '';
-    if (hit.camera || hit.edges.length > 1) return 'move';
+    if (hit.camera || hit.browser || hit.edges.length > 1) return 'move';
     return `${edgeCursor(p.w, p.h, mapView.current, displayRef.current, hit.edges[0])}-resize`;
   };
   const onMapDown = (e) => {
@@ -129,8 +129,8 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
     if (e.button === 2) drag.current = { kind: 'turn', ...p };
     else if (e.button === 0) {
       const hit = mapHit(p.w, p.h, mapView.current, displayRef.current, p.x, p.y);
-      drag.current = hit ? { kind: 'display', hit, ...p } : { kind: 'pan', ...p };
-    } else if (e.button === 1) drag.current = { kind: 'pan', ...p };
+      drag.current = hit ? { kind: 'display', hit, ...p } : { kind: 'turn', ...p };
+    } else if (e.button === 1) drag.current = { kind: 'turn', ...p };
     else return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -147,15 +147,14 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
     if (d.kind === 'turn') {
       v.yaw += (p.x - d.x) * 0.01;
       v.pitch = Math.max(-1.4, Math.min(1.4, v.pitch + (p.y - d.y) * 0.01));
-    } else if (d.kind === 'pan') panMapView(v, p.w, p.h, p.x - d.x, p.y - d.y);
-    else {
+    } else {
       const { onPlane } = mapProjection(p.w, p.h, v);
       const a = onPlane(d.x, d.y);
       const b = onPlane(p.x, p.y);
       if (a && b) {
         const move = [b[0] - a[0], b[1] - a[1]];
-        setDisplay(dragDisplay(displayRef.current, d.hit, move));
-        if (d.hit.camera) v.target = v.target.map((t, k) => (k < 2 ? t - move[k] : t));
+        if (d.hit.browser) dragBrowser(displayRef.current, move);
+        else setDisplay(dragDisplay(displayRef.current, d.hit, move));
       }
     }
     drag.current = { ...d, x: p.x, y: p.y };
@@ -170,7 +169,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
     const onWheel = (e) => {
       e.preventDefault();
       const b = c.getBoundingClientRect();
-      zoomMapView(mapView.current, e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY, b.width, b.height, e.clientX - b.left, e.clientY - b.top);
+      zoomMapView(mapView.current, e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY, b.width, b.height); // (about the display's middle)
     };
     c.addEventListener('wheel', onWheel, { passive: false });
     return () => c.removeEventListener('wheel', onWheel);
@@ -215,7 +214,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
         else if (a.phase === 'result') a.use();
       }
       if (pad.edges.x && a.phase !== 'intro') a.start();
-      if (pad.edges.r3) a.setFacePosition();
+      if (pad.edges.r3) a.setHeadPosition();
       for (const p of navigator.getGamepads?.() ?? []) {
         if (!p?.connected) continue;
         const [, , rx = 0, ry = 0] = p.axes;
@@ -250,7 +249,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
 
       // the home and calibration to show: the run's, the result, else the last
       const shown = a.phase === 'steps' && s ? { home: s.home, signs: signsOf(s.raw), reach: Object.keys(s.reach).length ? { ...DEFAULT_REACH, ...s.reach } : null } : a.result ?? previous ?? null;
-      const offset = seen && shown?.home && hd.place ? viewOffset(hd.place, shown.home, shown.signs) : null;
+      const offset = seen && shown?.home && hd.place ? viewOffset(hd.place, shown.home, shown.signs, cameraTurn(displayRef.current)) : null;
       const text = offset ? offsetText(offset) : '';
       setLive((t) => (t === text ? t : text));
       const v = tracker.video;
@@ -261,22 +260,25 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
         pane.style.aspectRatio = String(aspect);
       }
       const check = headCheck(latest);
-      // (the dashed oval: your face position, as Calibrate Eye Aiming's; else home)
+      // (the dashed oval: your head position, as Calibrate Eye Aiming's; else home)
       if (seatRef.current.camera !== tracker.deviceId) seatRef.current = { camera: tracker.deviceId, seat: loadSeat(tracker.deviceId) };
       const seat = seatRef.current.seat;
       drawPreview(preview.current, tracker, latest, {
         sat: seat
-          ? { outline: seat.outline, at: Boolean(latest?.face && atSeat(latest.outline, seat)) }
+          ? { outline: seat.outline, envelope: seat.envelope, at: Boolean(latest?.face && atSeat(latest.outline, seat)) }
           : shown?.home
             ? { place: shown.home, at: Boolean(offset && Math.hypot(offset.x, offset.y, offset.z) < HOME_NEAR) }
             : null,
         check,
         zone: null,
         fov: displayRef.current.fov,
+        dots: false, // (the eyes' ovals only)
       });
       const step = a.phase === 'steps' && s ? STEPS[s.index] : null;
       drawHeadMap(map.current, {
-        place: seen ? hd.place : null,
+        place: hd.place, // (out of sight: where it was last seen, dotted)
+        lost: !seen,
+        outside: check?.moves.length ? (check.moves[0] === 'back' ? 'close' : 'far') : null, // (past the tracker's limits)
         rotation: hd.rotation,
         home: shown?.home ?? null,
         signs: shown?.signs,
@@ -317,10 +319,16 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
       setProgress(Math.min(1, s.still / HOME_S));
       if (s.still < HOME_S) return;
       s.home = [0, 1, 2].map((k) => s.samples.reduce((sum, p) => sum + p[k], 0) / s.samples.length);
+      // (home is your head position too, Calibrate Eye Aiming's: one place for both)
+      const seat = saveSeat(tracker.deviceId, tracker.latest, tracker.fov, headOutline(tracker.latest, tracker.video.videoWidth, tracker.video.videoHeight, displayRef.current.fov), [...s.home]);
+      if (seat) seatRef.current = { camera: tracker.deviceId, seat };
       next(s);
       return;
     }
-    const d = seen ? hd.place.map((v, k) => v - s.home[k]) : null;
+    // (in the display's axes: the camera may be turned against it)
+    const turn = cameraTurn(displayRef.current);
+    const raw = seen ? hd.place.map((v, k) => v - s.home[k]) : null;
+    const d = raw && turn ? turn.toDisplay(raw) : raw;
     if (s.returning) {
       // back home before the next lean (or on after a while: home's where it is)
       if ((d && Math.hypot(...d) < HOME_NEAR) || s.t > 4) {
@@ -388,9 +396,9 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
               className="eye-preview"
               onContextMenu={(e) => {
                 e.preventDefault();
-                setFacePosition();
+                setHeadPosition();
               }}
-              title="Right click (or R3): set where you sit now as your face position and home"
+              title="Right click (or R3): set where you sit now as your head position and home"
             />
           </Pane>
           <Pane id="headMap">
@@ -403,45 +411,69 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
               onPointerCancel={onMapUp}
               onPointerLeave={onMapLeave}
               onContextMenu={(e) => e.preventDefault()}
-              onDoubleClick={() => (mapView.current = { ...defaultMapView(), target: [0, -10, -40] })}
-              title="Right drag (or the right stick) turns it, left drag pans, the wheel zooms; drag the camera or the display's edges to fit yours; double-click sets the view straight"
+              onDoubleClick={() => (mapView.current = defaultMapView())}
+              title="Drag (or the right stick) turns it about the display, the wheel zooms; drag the camera or the display's edges to fit yours, and the browser's rectangle to where it sits on the display; double-click sets the view straight"
             />
           </Pane>
         </div>
         <div className="eye-display">
           <div className="eye-row">
-            <NumberField label="Display Width" spec={DISPLAY_WIDTH} value={display.width} onChange={(width) => setDisplay({ ...display, width })} />
-            <NumberField label="Display Height" spec={DISPLAY_HEIGHT} value={display.height} onChange={(height) => setDisplay({ ...display, height })} />
+            <NumberField icon="calWidth" label="Display Width" spec={DISPLAY_WIDTH} value={display.width} onChange={(width) => setDisplay({ ...display, width })} />
+            <NumberField icon="calHeight" label="Display Height" spec={DISPLAY_HEIGHT} value={display.height} onChange={(height) => setDisplay(fitAspect({ ...display, height }, 'height'))} />
             <button
               className="menu-btn"
               disabled={!face || phase === 'steps'}
-              onClick={setFacePosition}
-              title="Set where you sit now as home, and as your face position (a dashed oval on the camera's picture; Calibrate Eye Aiming's too). Or R3, or a right click on the picture"
+              onClick={setHeadPosition}
+              title="Set where you sit now as home, and as your head position (a dashed outline of your head on the camera's picture; Calibrate Eye Aiming's too). Or R3, or a right click on the picture"
             >
-              Set Face Position
+              <Icon name="calSeat" />
+              Set Head Position
             </button>
           </div>
           <div className="eye-row">
+            <NumberField icon="calWidth" label="Camera Across" spec={CAMERA_X} value={display.cameraX} onChange={(cameraX) => setDisplay({ ...display, cameraX })} title="How far the camera sits right of the display's middle, as you face it (left: negative)" />
+            <NumberField icon="calHeight" label="Camera Elevation" spec={CAMERA_Y} value={display.cameraY} onChange={(cameraY) => setDisplay({ ...display, cameraY })} title="How far the camera sits above the display's top edge (below: negative)" />
+            <NumberField icon="calDepth" label="Camera Depth" spec={CAMERA_Z} value={display.cameraZ} onChange={(cameraZ) => setDisplay({ ...display, cameraZ })} title="How far the camera sits forward of the display's face, toward you (behind it: negative)" />
+          </div>
+          <div className="eye-row">
             <SliderField
-              label={`Camera Across: ${cameraXLabel(display.cameraX)}`}
-              spec={CAMERA_X}
-              value={display.cameraX}
-              onChange={(cameraX) => setDisplay({ ...display, cameraX })}
-              title="How far the camera sits right (or left) of the display's middle, as you face it"
+              icon="calTilt"
+              label={`Camera Tilt: ${cameraTiltLabel(display.tilt)}`}
+              spec={CAMERA_TILT}
+              value={display.tilt}
+              onChange={(tilt) => setDisplay({ ...display, tilt })}
+              title="How far the camera's aimed up (or down) against the display's facing"
             />
             <SliderField
-              label={`Camera Elevation: ${cameraYLabel(display.cameraY)}`}
-              spec={CAMERA_Y}
-              value={display.cameraY}
-              onChange={(cameraY) => setDisplay({ ...display, cameraY })}
-              title="How far the camera sits above (or below) the display's top edge"
+              icon="calPan"
+              label={`Camera Pan: ${cameraPanLabel(display.pan)}`}
+              spec={CAMERA_PAN}
+              value={display.pan}
+              onChange={(pan) => setDisplay({ ...display, pan })}
+              title="How far the camera's turned toward your right (or left) against the display's facing, as you face it"
             />
+          </div>
+          <div className="eye-row">
             <SliderField
-              label={`Webcam FoV: ${display.fov}°${face && head.current.place ? ` (You: ${Math.round(-head.current.place[2])} cm)` : ''}`}
+              icon="calCamera"
+              label={`Camera FoV: ${display.fov}°${face && head.current.place ? ` (You: ${Math.round(-head.current.place[2])} cm)` : ''}`}
               spec={CAMERA_FOV}
               value={display.fov}
               onChange={(fov) => setDisplay({ ...display, fov })}
-              title="Your webcam's field of view, corner to corner (diagonal; 78° is usual). Set it until the distance shown matches your face's real distance from the camera: how far a lean in or back reads hangs on it"
+              title="Your camera's field of view, corner to corner (diagonal; 78° is usual). Set it until the distance shown matches your face's real distance from the camera: how far a lean in or back reads hangs on it"
+            />
+            <SliderField
+              icon="calEye"
+              label={`Game FoV: ${gameFov}°`}
+              spec={GAME_FOV}
+              value={gameFov}
+              disabled={game.current.mode === 'window'}
+              onChange={(v) => onSetting({ gameFov: v })}
+              title={
+                game.current.mode === 'window'
+                  ? "Window takes the game camera's view from your display: its size, the browser's part of it, and your distance"
+                  : "The game camera's view, top to bottom (Display → Field of View): wider sees more, smaller. Drawing the bow narrows it"
+              }
             />
           </div>
           <div className="eye-row">
@@ -453,12 +485,14 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
               }}
               title="Move: the camera goes where your head goes, with the game's own view. Window: the screen acts as a window, its view your display's as you see it (things past Window Depth shift with your head)"
             >
+              <Icon name={game.current.mode === 'window' ? 'calWindow' : 'calMove'} />
               <span className="label">
                 <span className="name">Head Tracking:</span>
                 <span className="value">{game.current.mode === 'window' ? 'Window' : 'Move'}</span>
               </span>
             </button>
             <SliderField
+              icon="calLayers"
               label={`Window Depth: ${windowDistanceText(windowDistance)}`}
               spec={HEAD_WINDOW}
               value={windowDistance}
@@ -466,25 +500,12 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
               title="Window: where the screen's window sits in the world. Nearer things move as in Move; farther ones shift with your head, as through a real window. Screen: a real window at the screen itself"
             />
             <SliderField
+              icon="calParallax"
               label={`Head Parallax: ${Math.round(parallax * 100)}%`}
               spec={HEAD_PARALLAX}
               value={parallax}
               onChange={(headParallax) => onSetting({ headParallax })}
               title="How far the in-game camera moves for a move of your head: 100%, as far"
-            />
-          </div>
-          <div className="eye-row">
-            <SliderField
-              label={`Game FoV: ${gameFov}°`}
-              spec={GAME_FOV}
-              value={gameFov}
-              disabled={game.current.mode === 'window'}
-              onChange={(v) => onSetting({ gameFov: v })}
-              title={
-                game.current.mode === 'window'
-                  ? "Window takes the game camera's view from your display: its size, the browser's part of it, and your distance"
-                  : "The game camera's view, top to bottom (Display → Field of View): wider sees more, smaller. Drawing the bow narrows it"
-              }
             />
           </div>
         </div>
@@ -509,17 +530,12 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
         {phase === 'intro' && (
           <>
             <p className="note">
-              Sit as you will play and press Start; hold still a second for your home position, then lean each way when asked (the arrow on the map shows
-              which), holding a moment at the end of each and coming back home between them. About 20 seconds. The game learns which way your head goes
-              and how far, so a lean left moves the in-game camera left, a lean in moves it forward.
+              Sit as you'll play and press Start: hold still a second for home, then lean each way the map's arrow shows, pausing at the end and coming
+              back between. About 20 s.
             </p>
             <p className="note">
-              Or just Set Face Position (or R3, or a right click on the picture): where you sit now becomes home at once, keeping your last leans
-              {previous ? '' : ' (the usual, before any)'}, and your face position for Eye Aiming too. In the game, R3 or a right click resets home for the moment.
-            </p>
-            <p className="note">
-              Window takes its view from your display as you see it from home: set Display Width and Height (and the camera's place) to yours, as on the
-              map. Move keeps the game's own, wider view.
+              Or just Set Head Position (R3, or right-click the picture) to make where you sit home, for Eye Aiming too. In the game, R3 resets home for
+              the moment. Window mode needs your display's size and the camera's place set to match.
             </p>
           </>
         )}
@@ -527,8 +543,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
           <p className="note">
             Reach: left <b>{Math.round(result.reach.left)}</b>, right <b>{Math.round(result.reach.right)}</b>, in <b>{Math.round(result.reach.in)}</b>, back{' '}
             <b>{Math.round(result.reach.out)}</b>, up <b>{Math.round(result.reach.up)}</b>, down <b>{Math.round(result.reach.down)}</b> cm.{' '}
-            {flipped.length ? `The camera read ${flipped.map((k) => AXIS_NAMES[k]).join(' and ')} the other way round: corrected.` : 'Every axis ran the way the tracker expected.'} Move
-            your head: the line reads where it is by this calibration.
+            {flipped.length ? `${flipped.map((k) => AXIS_NAMES[k]).join(' and ').replace(/^./, (c) => c.toUpperCase())} read reversed: corrected.` : 'Every axis read as expected.'}
           </p>
         )}
         {message && <p className="note error">{message}</p>}
@@ -536,26 +551,31 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
           {phase === 'intro' && (
             <>
               <button className={`menu-btn${face ? ' primary' : ''}`} disabled={!face} onClick={start}>
+                <Icon name="calStart" />
                 Start
               </button>
             </>
           )}
           {phase === 'steps' && (
             <button className="menu-btn" onClick={start}>
+              <Icon name="calRedo" />
               Restart
             </button>
           )}
           {phase === 'result' && (
             <>
               <button className="menu-btn primary" onClick={use}>
+                <Icon name="calApply" />
                 Apply
               </button>
               <button className="menu-btn" onClick={start}>
+                <Icon name="calRedo" />
                 Redo
               </button>
             </>
           )}
           <button className="menu-btn" onClick={cancel}>
+            <Icon name="calCancel" />
             Cancel
           </button>
         </div>

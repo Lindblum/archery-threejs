@@ -23,11 +23,13 @@ export function loadSeat(camera) {
 
 /**
  * Sets `latest` (the tracker's frame) as the player's place for `camera`, its distance made with
- * Webcam FoV `fov` (kept with it, so a later FoV puts it right); the seat, or null.
+ * Camera FoV `fov` (kept with it, so a later FoV puts it right), and `envelope`, the head's outline
+ * in the picture (EyeWizard.jsx's headOutline), drawn as the place; `place`, the head's (cm), if not
+ * the frame's own (a steadied one); the seat, or null. It's home for Head Tracking too.
  */
-export function saveSeat(camera, latest, fov) {
+export function saveSeat(camera, latest, fov, envelope = null, place = null) {
   if (!camera || !latest?.face || !latest.outline) return null;
-  const seat = { outline: latest.outline, place: headPlace(latest.features), fov };
+  const seat = { outline: latest.outline, place: place ?? headPlace(latest.features), fov, envelope };
   let all = {};
   try {
     all = JSON.parse(localStorage.getItem(SEAT_KEY)) ?? {};
@@ -37,7 +39,7 @@ export function saveSeat(camera, latest, fov) {
 }
 
 /**
- * Where `seat`'s head is (cm) with Webcam FoV `fov` now: its distance rescaled from the FoV it was set
+ * Where `seat`'s head is (cm) with Camera FoV `fov` now: its distance rescaled from the FoV it was set
  * with (one set before there was a FoV: MediaPipe's own distance); or null.
  */
 export function seatPlace(seat, fov, aspect = 16 / 9) {

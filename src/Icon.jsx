@@ -13,6 +13,25 @@ import eye from 'lineicons/assets/svgs/regular/eye.svg?raw';
 import camera from 'lineicons/assets/svgs/regular/camera-1.svg?raw';
 import trophy from 'lineicons/assets/svgs/regular/trophy-1.svg?raw';
 import play from 'lineicons/assets/svgs/regular/play.svg?raw';
+// (the calibration screens' controls)
+import calWidthSvg from 'lineicons/assets/svgs/regular/arrow-both-direction-horizontal-1.svg?raw';
+import calHeightSvg from 'lineicons/assets/svgs/regular/arrow-both-direction-vertical-1.svg?raw';
+import calSeatSvg from 'lineicons/assets/svgs/regular/target-user.svg?raw';
+import calDepthSvg from 'lineicons/assets/svgs/regular/arrow-angular-top-right.svg?raw';
+import calTiltSvg from 'lineicons/assets/svgs/regular/angle-double-up.svg?raw';
+import calPanSvg from 'lineicons/assets/svgs/regular/angle-double-right.svg?raw';
+import calCameraSvg from 'lineicons/assets/svgs/regular/camera-1.svg?raw';
+import calEyeSvg from 'lineicons/assets/svgs/regular/eye.svg?raw';
+import calSpeedSvg from 'lineicons/assets/svgs/regular/gauge-1.svg?raw';
+import calSmoothSvg from 'lineicons/assets/svgs/regular/water-drop-1.svg?raw';
+import calMoveSvg from 'lineicons/assets/svgs/regular/arrow-all-direction.svg?raw';
+import calWindowSvg from 'lineicons/assets/svgs/regular/monitor.svg?raw';
+import calLayersSvg from 'lineicons/assets/svgs/regular/layers-1.svg?raw';
+import calParallaxSvg from 'lineicons/assets/svgs/regular/expand-arrow-1.svg?raw';
+import calStartSvg from 'lineicons/assets/svgs/regular/play.svg?raw';
+import calApplySvg from 'lineicons/assets/svgs/regular/check.svg?raw';
+import calRedoSvg from 'lineicons/assets/svgs/regular/refresh-circle-1-clockwise.svg?raw';
+import calCancelSvg from 'lineicons/assets/svgs/regular/xmark.svg?raw';
 
 // Lineicons ship with a fixed fill; recolour to follow the surrounding text.
 // (Sized by the CSS: --ui-icon, threejs-ui.)
@@ -245,6 +264,25 @@ const ICONS = {
   vsyncOff,
   controllerGuideOn,
   controllerGuideOff,
+  // the calibration screens' controls (Lineicons)
+  calWidth: recolour(calWidthSvg),
+  calHeight: recolour(calHeightSvg),
+  calSeat: recolour(calSeatSvg),
+  calDepth: recolour(calDepthSvg),
+  calTilt: recolour(calTiltSvg),
+  calPan: recolour(calPanSvg),
+  calCamera: recolour(calCameraSvg),
+  calEye: recolour(calEyeSvg),
+  calSpeed: recolour(calSpeedSvg),
+  calSmooth: recolour(calSmoothSvg),
+  calMove: recolour(calMoveSvg),
+  calWindow: recolour(calWindowSvg),
+  calLayers: recolour(calLayersSvg),
+  calParallax: recolour(calParallaxSvg),
+  calStart: recolour(calStartSvg),
+  calApply: recolour(calApplySvg),
+  calRedo: recolour(calRedoSvg),
+  calCancel: recolour(calCancelSvg),
 };
 
 /** An icon as a standalone SVG in a fixed colour, for drawing onto a canvas. */

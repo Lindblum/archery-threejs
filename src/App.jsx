@@ -96,9 +96,9 @@ const DEFAULTS = {
   ...Object.fromEntries(Object.entries(SLIDERS).map(([k, spec]) => [k, spec.default])),
 };
 const TOGGLES = ['sightPins', 'invertY', 'vsync', 'arrowPath'];
-const DROPDOWNS = { game: ['course'], controls: ['gamepad', 'camera'], gyroGroup: ['gyroMode'], eyeGroup: ['eyeMode'], headGroup: ['headMode'], display: ['view', 'background', 'skybox'] };
+const DROPDOWNS = { game: ['course'], controls: ['gamepad', 'gyroMode', 'camera', 'eyeMode', 'headMode'], display: ['view', 'background', 'skybox'] };
 const GROUPS = ['game', 'controls', 'display', 'accessibility'];
-const SUBGROUPS = ['gyroGroup', 'eyeGroup', 'headGroup']; // (Controls' own: Gyro Aiming, Eye Aiming, Head Tracking)
+const SUBGROUPS = []; // (groups within a group: none now)
 
 function loadSettings() {
   let saved = {};
@@ -276,7 +276,14 @@ export default function App() {
   const anyWizard = wizard || headWizard;
   const [headCal, setHeadCal] = useState(null);
   useEffect(() => setHeadCal(loadHeadCalibration(settings.camera)), [settings.camera]);
-  useEffect(() => game.current?.setHeadCalibration(headCal), [headCal]);
+  // home is one place for both calibrations: your head position (Set Head Position, in either; the
+  // head calibration's still spell sets it too), else the head calibration's own (from before)
+  const headHome = useMemo(() => {
+    const seat = anyWizard ? null : loadSeat(settings.camera);
+    return seat ? seatPlace(seat, tracker.fov) : null;
+  }, [settings.camera, anyWizard, headCal, tracker]);
+  const headCalHome = useMemo(() => (headHome ? { ...(headCal ?? {}), home: headHome } : headCal), [headCal, headHome]);
+  useEffect(() => game.current?.setHeadCalibration(headCalHome), [headCalHome]);
   useEffect(() => game.current?.setPaused('headWizard', headWizard), [headWizard]);
   // the display's real size (either calibration sets it), for Head Tracking's Window
   useEffect(() => {
@@ -317,7 +324,7 @@ export default function App() {
   useEffect(() => game.current?.setHeadSource(() => tracker.latest), [tracker]);
   useEffect(() => () => tracker.stop(), [tracker]);
   // the camera tracking's guide (Game.js drawTrackGuide): with the head out of the picture, or near its
-  // edge, for a moment, the way back toward home: Head Tracking's home, else your face position, else
+  // edge, for a moment, the way back toward home: Head Tracking's home, else your head position, else
   // the last Eye Aiming calibration's head, else the picture's middle (the direction by the head's
   // calibrated axes, so it's the way you move)
   const guideOn = trackerOn && !anyWizard;
@@ -705,6 +712,8 @@ export default function App() {
           tracker={tracker}
           smoothing={settings.eyeSmoothing}
           turnSpeed={settings.eyeSensitivity}
+          gameFov={settings.gameFov}
+          headMode={settings.headMode}
           onSetting={set}
           previous={calibration}
           onCancel={() => setWizard(false)}
@@ -725,7 +734,7 @@ export default function App() {
           gameFov={settings.gameFov}
           mode={settings.headMode}
           onSetting={set}
-          previous={headCal}
+          previous={headCalHome}
           onCancel={() => setHeadWizard(false)}
           onSave={(cal) => {
             saveHeadCalibration(settings.camera, cal);

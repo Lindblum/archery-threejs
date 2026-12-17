@@ -2,22 +2,25 @@
 // on a 2D canvas. In the camera's own space (cm; the camera at the origin looking along -z, y up, x to
 // the player's left, as MediaPipe's pose is given):
 //   - the display: the rectangle the player describes (display.js), on the camera's plane (z = 0),
-//     its edges dragged to resize it; and, once calibrated, the window as the fit puts it, dashed;
+//     its edges dragged to resize it; and the browser's rectangle on it, dragged to where it sits;
 //   - the camera: a small box, and its view as a frustum; dragged, it moves on the display;
 //   - the head: an oval (three rings) at its place, turned by its pose; and, once calibrated, the
 //     zone it was in while calibrating, a dashed box (the head drawn amber when well out of it);
-//   - the eyes: a ring each, the pupil where the gaze points, and a sight line from each to where
-//     the gaze meets the display's plane, with that point marked.
+//   - the eyes: an oval each (as the camera's picture draws them), the pupil where the gaze points, and a sight line from each to where
+//     Eye Aiming aims, at its place in the browser's rectangle (before any aim, the raw gaze on the display's plane), marked.
 // The view stays put however the head moves: it looks at a fixed point (`target`, moved only by
 // panning), turned by a right drag or the right stick, panned by a left drag, zoomed by the wheel.
 
-import { gazeRay, screenToPlane } from './calibration.js';
-import { displayEdges, displayModel, displayPlane, fovTangents } from './display.js';
-import { headCheck, headRange, zoneCheck } from './position.js';
+import { gazeRay } from './calibration.js';
+import { cameraTurn, displayEdges, displayModel, displayPlane, fitAspect, fovTangents, screenAspect } from './display.js';
+import { headCheck, headPlace, headRange, zoneCheck } from './position.js';
+import { browserLabel, offsetText, setBrowserPlace, viewOffset, viewportRect } from './head.js';
 
 // where the eyes sit in the head (cm, the head's own axes: x across, y up, z forward), and their size
 export const EYE_AT = [[-3.2, 3.2, 4], [3.2, 3.2, 4]];
-export const EYE_R = 1.2;
+export const EYE_R = 1.2; // (half the eye's width)
+export const EYE_RY = EYE_R * 0.4; // (half its height: an open eye's oval, as the camera's picture draws it)
+export const EYE_COLOUR = '#4fd8a8'; // (the camera picture's eye ovals and pupils)
 export const HEAD = [8, 11.5, 10]; // (the whole head's half-sizes, about its middle; the camera's picture draws it too)
 
 /** The convex hull of 2D points ([[x, y]]), in order round it (Andrew's monotone chain). */
@@ -58,8 +61,27 @@ const DIST = 170; // how far the view stands from its target (cm)
 const CAMERA_HANDLE = 1.6; // the camera box's half-size (cm)
 
 /** The view the map is seen from: turned by `yaw` and `pitch` (radians), at `target` (cm), zoomed by `zoom`. */
-// (from behind the player and to their right, above: the display seen as they see it, its left on the left)
-export const defaultMapView = () => ({ yaw: Math.PI - 0.55, pitch: 0.45, zoom: 1, target: [0, -14, -30] });
+// (from behind the player and to their right, above: the display seen as they see it, its left on the
+// left; turned about the display's middle, the map's centre)
+export const defaultMapView = () => ({ yaw: Math.PI - 0.55, pitch: 0.45, zoom: 1, target: [0, 0, -25] });
+
+/**
+ * The map's world: the display's own axes, its middle at the origin (so it stays put as the camera
+ * moves or turns). `world(q)`: a point in the camera's space (the tracker's) to the map's;
+ * `fromDisplay(q)`: a point in the display's axes about the camera (display.js) to the camera's space.
+ */
+export function mapFrame(display) {
+  const turn = cameraTurn(display);
+  const c = [display.cameraX, -display.cameraY - display.height / 2, display.cameraZ ?? 0];
+  return {
+    turn,
+    world: (q) => {
+      const v = turn ? turn.toDisplay(q) : q;
+      return [v[0] - c[0], v[1] - c[1], v[2] - c[2]];
+    },
+    fromDisplay: (q) => (turn ? turn.toCamera(q) : q),
+  };
+}
 export const MAP_ZOOM = { min: 0.4, max: 8 };
 
 /**
@@ -123,8 +145,17 @@ export function zoomMapView(view, deltaY, w, h, x = w / 2, y = h / 2) {
 /** The display's four corners in the camera's space, top left first (as the player sees it). */
 const displayCorners = (display) => {
   const plane = displayPlane(display);
-  return [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => plane(u, v)).map((p) => [p.x, p.y, 0]);
+  return [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => plane(u, v)).map((p) => [p.x, p.y, p.z]); // (the display's axes)
 };
+
+/** The display's plane, faintly: a grid about the camera, drawn by `line` through `D` (the display's axes to the camera's). */
+export function displayGrid(line, display, D) {
+  const z = display.cameraZ ?? 0;
+  for (let k = -6; k <= 6; k++) {
+    line([D([k * 15, -90, z]), D([k * 15, 90, z])], 'rgba(255, 255, 255, 0.05)', 1);
+    line([D([-90, k * 15, z]), D([90, k * 15, z])], 'rgba(255, 255, 255, 0.05)', 1);
+  }
+}
 
 /** Each draggable edge's two ends, in the camera's space: l, r, t, b (the player's left, right, top, bottom). */
 const edgeSegments = (display) => {
@@ -137,7 +168,9 @@ const edgeSegments = (display) => {
  * or two at a corner), or null. Pixels as the pointer's.
  */
 export function mapHit(w, h, view, display, x, y) {
-  const { P } = mapProjection(w, h, view);
+  const { P: P0 } = mapProjection(w, h, view);
+  const F = mapFrame(display);
+  const P = (q) => P0(F.world(F.fromDisplay(q)));
   const c = P([0, 0, 0]);
   if (c && Math.hypot(c[0] - x, c[1] - y) < 12) return { camera: true };
   const near = (a, b) => {
@@ -150,12 +183,41 @@ export function mapHit(w, h, view, display, x, y) {
   const edges = Object.entries(edgeSegments(display))
     .filter(([, [a, b]]) => near(P(a), P(b)) < 8)
     .map(([k]) => k);
-  return edges.length ? { edges } : null;
+  if (edges.length) return { edges };
+  // inside the browser's rectangle: it's dragged about the display
+  const page = browserCorners(display).map(P);
+  if (page.every(Boolean)) {
+    let inside = false;
+    for (let i = 0, j = 3; i < 4; j = i++) {
+      const [a, b] = [page[i], page[j]];
+      if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+    }
+    if (inside) return { browser: true };
+  }
+  return null;
+}
+
+/** The browser's rectangle on the display (viewportRect), its four corners in the display's axes, top left first. */
+export function browserCorners(display) {
+  const v = viewportRect();
+  const plane = displayPlane(display);
+  return [[v.x, v.y], [v.x + v.w, v.y], [v.x + v.w, v.y + v.h], [v.x, v.y + v.h]].map(([u, w]) => plane(u, w)).map((p) => [p.x, p.y, p.z]);
+}
+
+/** The browser's rectangle dragged on the display by `d` ([x, y] cm, the display's axes), kept within it. */
+export function dragBrowser(display, d) {
+  const v = viewportRect();
+  setBrowserPlace({
+    x: Math.min(1 - v.w, Math.max(0, v.x - d[0] / display.width)),
+    y: Math.min(1 - v.h, Math.max(0, v.y - d[1] / display.height)),
+  });
 }
 
 /** On the canvas, which way an edge runs: 'ew' (it's more upright, so it's dragged across) or 'ns'. */
 export function edgeCursor(w, h, view, display, edge) {
-  const { P } = mapProjection(w, h, view);
+  const { P: P0 } = mapProjection(w, h, view);
+  const F = mapFrame(display);
+  const P = (q) => P0(F.world(F.fromDisplay(q)));
   const [a, b] = edgeSegments(display)[edge].map(P);
   if (!a || !b) return 'move';
   return Math.abs(b[0] - a[0]) > Math.abs(b[1] - a[1]) ? 'ns' : 'ew';
@@ -175,7 +237,11 @@ export function dragDisplay(display, hit, d) {
     if (k === 't') e.t = Math.max(e.b + 5, e.t + d[1]);
     if (k === 'b') e.b = Math.min(e.t - 5, e.b + d[1]);
   }
-  return { ...display, width: e.l - e.r, height: e.t - e.b, cameraX: (e.l + e.r) / 2, cameraY: -e.t };
+  // (the display keeps its aspect: a side dragged sets the width, the bottom following (the top
+  // stays); the top or bottom alone sets the height, the sides spreading about the middle)
+  let width = e.l - e.r;
+  if (!hit.edges.some((k) => k === 'l' || k === 'r')) width = fitAspect({ height: e.t - e.b }, 'height').width;
+  return { ...display, width, height: width / screenAspect(), cameraX: (e.l + e.r) / 2, cameraY: -e.t };
 }
 
 /**
@@ -183,8 +249,14 @@ export function dragDisplay(display, hit, d) {
  * features }); `model`: a calibration or null; `display`: the display (display.js); `view`: { yaw,
  * pitch, zoom, target }; `hover`: what the pointer is on (as mapHit gives), lit.
  */
+// (each map's last frame with a face: the head stays there, dotted, while it's out of sight)
+const lastSeen = new WeakMap();
+
 export function drawAwarenessMap(canvas, latest, model, display, view, hover = null, { gazeAt = null, aspect = 16 / 9, rest = null } = {}) {
   if (!canvas) return;
+  if (latest?.face) lastSeen.set(canvas, latest);
+  const lost = !latest?.face && lastSeen.has(canvas);
+  if (lost) latest = lastSeen.get(canvas);
   const r = devicePixelRatio;
   const w = (canvas.width = Math.round(canvas.clientWidth * r));
   const h = (canvas.height = Math.round(canvas.clientHeight * r));
@@ -196,7 +268,11 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
   const guess = displayModel(display);
   const ray = latest?.face ? gazeRay(latest.features, (model ?? guess).center, (model ?? guess).gain) : null;
   const head = ray?.origin ?? NO_HEAD;
-  const { P } = mapProjection(w, h, view);
+  // (points in the camera's space, as the tracker's; the display's, through D)
+  const { P: P0 } = mapProjection(w, h, view);
+  const F = mapFrame(display);
+  const P = (q) => P0(F.world(q));
+  const D = F.fromDisplay;
   const line = (pts, colour, width = 1.5, closed = false, dash = null) => {
     const s = pts.map(P);
     if (s.some((q) => !q)) return;
@@ -231,26 +307,21 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
       return c.map((v, k) => v + a[k] * Math.cos(t) * ra + b[k] * Math.sin(t) * rb);
     });
 
-  // the camera's plane, faintly: a grid about the camera (fixed, so resizing the display doesn't move it)
-  for (let k = -6; k <= 6; k++) {
-    line([[k * 15, -90, 0], [k * 15, 90, 0]], 'rgba(255, 255, 255, 0.05)', 1);
-    line([[-90, k * 15, 0], [90, k * 15, 0]], 'rgba(255, 255, 255, 0.05)', 1);
-  }
+  // the display's plane, faintly: a grid about the camera
+  displayGrid(line, display, D);
 
   // the display, its top-left corner marked (to tell which way round it is), the edge the pointer's on lit
-  line(screen, 'rgba(232, 236, 242, 0.85)', 2, true);
+  line(screen.map(D), 'rgba(232, 236, 242, 0.85)', 2, true);
   const segs = edgeSegments(display);
-  for (const k of hover?.edges ?? []) line(segs[k], '#5aa0ff', 4);
-  dot(screen[0], 'rgba(232, 236, 242, 0.9)', 3);
-  label(screen[0], `Display ${display.width} × ${display.height} cm (top left)`);
-  // the window as the calibration's fit puts it
-  if (model) {
-    const win = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => screenToPlane(model, u, v));
-    if (win.every(Boolean)) {
-      const pts = win.map((p) => [p.x, p.y, 0]);
-      line(pts, 'rgba(90, 160, 255, 0.75)', 1.5, true, [6, 4]);
-      label(pts[3], 'Window (calibrated)', 'rgba(156, 198, 255, 0.85)');
-    }
+  for (const k of hover?.edges ?? []) line(segs[k].map(D), '#5aa0ff', 4);
+  dot(D(screen[0]), 'rgba(232, 236, 242, 0.9)', 3);
+  label(D(screen[0]), `Display: ${display.width} × ${display.height} cm (top left)`);
+  // the browser's page on it: the part of the display the game's picture fills (as Head Tracking's map)
+  {
+    const v = viewportRect();
+    const page = browserCorners(display).map(D);
+    line(page, hover?.browser ? '#9cc6ff' : 'rgba(156, 198, 255, 0.85)', hover?.browser ? 2.5 : 1.2, true);
+    label(page[3], browserLabel(v), 'rgba(156, 198, 255, 0.85)');
   }
 
   // the camera: a small box at the origin, and its view
@@ -288,15 +359,16 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
     outside ??= ray ? zoneCheck(head, zone) : null;
   }
   // (green in range, red out of it)
-  const headRGB = outside ? '255, 110, 96' : '79, 216, 168';
+  const headRGB = lost || outside ? '255, 110, 96' : '79, 216, 168';
+  const dash = lost ? [2, 4] : null;
   const headColour = `rgba(${headRGB}, 0.9)`;
   const headFaint = `rgba(${headRGB}, 0.45)`;
 
-  // the face's rest position (Set Face Position; else the last calibration's): a dotted grey oval, the
+  // the head's rest position (Set Head Position; else the last calibration's): a dotted grey oval, the
   // head's size, facing the camera, at its distance
   if (rest?.place) {
     line(ring(rest.place, [1, 0, 0], [0, 1, 0], HEAD[0], HEAD[1]), 'rgba(232, 236, 242, 0.6)', 1.4, true, [1.5, 4]);
-    label(rest.place.map((v, k) => v + [HEAD[0], HEAD[1], 0][k]), rest.last ? 'Face rest position (last calibration)' : 'Face rest position', 'rgba(232, 236, 242, 0.6)');
+    label(rest.place.map((v, k) => v + [HEAD[0], HEAD[1], 0][k]), rest.last ? 'Head rest position (last calibration)' : 'Head rest position', 'rgba(232, 236, 242, 0.6)');
   }
 
   if (!ray) {
@@ -317,31 +389,47 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
   const ay = [R[3], R[4], R[5]];
   const az = [R[6], R[7], R[8]];
   const toWorld = (l) => head.map((v, k) => v + ax[k] * l[0] + ay[k] * l[1] + az[k] * l[2]);
-  line(ring(head, ax, ay, HEAD[0], HEAD[1]), headColour, 1.5, true);
-  line(ring(head, az, ay, HEAD[2], HEAD[1]), headFaint, 1, true);
-  line(ring(head, ax, az, HEAD[0], HEAD[2]), headFaint, 1, true);
+  line(ring(head, ax, ay, HEAD[0], HEAD[1]), headColour, 1.5, true, dash);
+  line(ring(head, az, ay, HEAD[2], HEAD[1]), headFaint, 1, true, dash);
+  line(ring(head, ax, az, HEAD[0], HEAD[2]), headFaint, 1, true, dash);
   const outline = headEnvelope((l) => P(toWorld(l)));
   if (outline) {
     g.strokeStyle = `rgba(${headRGB}, 0.7)`;
     g.lineWidth = 1.2 * r;
+    g.setLineDash(dash ? dash.map((v) => v * r) : []);
     g.beginPath();
     outline.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])));
     g.closePath();
     g.stroke();
+    g.setLineDash([]);
   }
-  label(toWorld([HEAD[0], HEAD[1] * 0.6, 0]), outside ? `Head (${outside.toLowerCase()})` : 'Head');
+  // (in range: where it is from your head position, as Head Tracking's map says it)
+  const from = !lost && !outside && rest?.place && latest?.features ? viewOffset(headPlace(latest.features), rest.place, undefined, F.turn) : null;
+  if (from) line([rest.place, headPlace(latest.features)], 'rgba(232, 236, 242, 0.55)', 1.4, false, [5, 5]);
+  label(
+    toWorld([HEAD[0], HEAD[1] * 0.6, 0]),
+    lost ? 'Head: out of frame' : outside ? `Head: ${outside.toLowerCase()}` : from ? `Head: ${offsetText(from)}` : 'Head',
+    lost || outside ? 'rgba(255, 110, 96, 0.9)' : from ? '#9cc6ff' : undefined,
+  );
+  if (lost) return; // (no eyes or gaze to show)
 
   // where the gaze meets the camera's plane
-  // (the on-screen dot's point, `gazeAt`, smoothed as it is, put back on the plane; else the raw ray's)
-  const t = ray.dir[2] > 1e-3 ? -head[2] / ray.dir[2] : null;
-  const back = gazeAt && screenToPlane(model ?? guess, gazeAt.x, gazeAt.y);
-  const hit = back ? [back.x, back.y, 0] : t != null ? head.map((v, k) => v + ray.dir[k] * t) : null;
+  // (the on-screen dot's point, `gazeAt` (the page's 0–1), at its place in the browser's rectangle;
+  // else the raw ray's, on the display's own plane, z = cameraZ)
+  const cz = display.cameraZ ?? 0;
+  const hd = F.turn ? F.turn.toDisplay(head) : head;
+  const dd = F.turn ? F.turn.toDisplay(ray.dir) : ray.dir;
+  const t = dd[2] > 1e-3 ? (cz - hd[2]) / dd[2] : null;
+  const page = gazeAt ? browserCorners(display) : null;
+  const clamp01 = (v) => Math.min(1, Math.max(0, v)); // (as the on-screen dot keeps to the window)
+  const inPage = page && page[0].map((v, k) => v + (page[1][k] - v) * clamp01(gazeAt.x) + (page[3][k] - v) * clamp01(gazeAt.y));
+  const hit = inPage ? D(inPage) : t != null ? D(hd.map((v, k) => v + dd[k] * t)) : null;
 
-  // the eyes: a ring each, the pupil, the sight line
+  // the eyes: an oval each, as the camera's picture draws them, the pupil, the sight line
   for (const at of EYE_AT) {
     const c = toWorld(at);
-    line(ring(c, ax, ay, EYE_R, EYE_R, 20), '#e8ecf2', 1.2, true);
-    dot(c.map((v, k) => v + ray.dir[k] * EYE_R), '#4fd8a8', 2.5);
+    line(ring(c, ax, ay, EYE_R, EYE_RY, 24), EYE_COLOUR, 1.5, true);
+    dot(c.map((v, k) => v + ray.dir[k] * EYE_RY), EYE_COLOUR, 2.5);
     if (hit) line([c, hit], 'rgba(90, 160, 255, 0.9)', 1.4, false, [1.5, 4]); // (the gaze reticle's blue)
   }
   if (hit) {
@@ -354,6 +442,6 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
       g.arc(q[0], q[1], 8 * r, 0, Math.PI * 2);
       g.stroke();
     }
-    label(hit, 'Gaze on display', '#9cc6ff');
+    label(hit, inPage ? 'Eye aim' : 'Gaze on display', '#9cc6ff');
   }
 }

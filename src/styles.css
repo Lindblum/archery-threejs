@@ -483,8 +483,9 @@ kbd {
 /* the display's size and the camera's place on it: two fields to a row, the menu's look */
 .eye-display { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ui-gap); }
 /* a row of them, three to a row, each as wide (the last row's third cell is left blank): Display Width, Height,
-   Set Face Position; the camera's three; the eyes' two. One column when narrow. */
+   Set Head Position; the camera's three; the eyes' two. One column when narrow. */
 .eye-row { display: contents; }
+.eye-row > :first-child { grid-column: 1; } /* (each row starts a new line, a short row's cells left blank) */
 @media (max-width: 640px) {
   .eye-display { grid-template-columns: minmax(0, 1fr); }
 }
@@ -515,16 +516,16 @@ kbd {
   overflow: hidden;
   border-radius: var(--ui-radius);
 }
-.eye-pane.keep-aspect { height: auto; aspect-ratio: 16 / 9; } /* (the camera's own, set from the video) */
+.eye-pane.keep-aspect { height: auto; aspect-ratio: 16 / 9; resize: horizontal; } /* (the camera's own, set from the video) */
 .eye-preview,
 .eye-map { display: block; width: 100%; height: 100%; border-radius: var(--ui-radius); background: #000; }
 .eye-map { background: #05070d; border: 1px solid var(--ui-well-border); cursor: grab; touch-action: none; }
 .eye-map:active { cursor: grabbing; }
-.eye-face { text-align: center; color: var(--muted); font-size: calc(12.5px * var(--text-scale)); }
+.eye-face { text-align: center; color: var(--muted); font-size: calc(14px * var(--text-scale)); }
 .eye-face.move { color: #ffc85a; font-weight: 600; } /* which way to move the head */
 .eye-face.ok { color: #4fd8a8; }
 .eye-wizard-message { position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%); margin: 0; color: #ff9b8a; font-size: calc(14px * var(--text-scale)); }
-.eye-wizard .note { margin: 0; }
+.eye-wizard .note { margin: 0; font-size: calc(14px * var(--text-scale)); } /* (the menu's text size, × Accessibility → Text Size) */
 /* Calibrate Head Tracking: how far the lean asked for has gone (full: far enough; then held) */
 .head-progress { height: 6px; border-radius: 3px; background: var(--ui-well-bg); border: 1px solid var(--ui-well-border); overflow: hidden; }
 .head-progress > div { height: 100%; background: #ffc85a; transition: width 0.1s linear; }

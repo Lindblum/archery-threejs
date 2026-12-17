@@ -215,10 +215,14 @@ export function menuItems(state, env) {
         'gamepad',
         'aimSensitivity',
         'invertY',
-        group('gyroGroup', 'Gyro Aiming', state.gyroMode !== 'off' && env.gyro?.name ? 'gyroOn' : 'gyroOff', ['gyroMode', 'gyroSensitivity'] /* (Find Gyro Controller hidden: the pads have been found without it; 'findGyro' still works) */),
+        'gyroMode',
+        'gyroSensitivity', // (Find Gyro Controller hidden: the pads have been found without it; 'findGyro' still works)
         'camera',
-        group('eyeGroup', 'Eye Aiming', state.eyeMode !== 'off' && env.eye?.calibrated && state.camera ? 'eyeOn' : 'eyeOff', ['eyeMode', 'calibrate', 'eyeSensitivity', 'eyeSmoothing']),
-        group('headGroup', 'Head Tracking', state.headMode !== 'off' && state.camera ? 'headOn' : 'headOff', ['headMode', 'calibrateHead', 'headParallax', 'headWindow']),
+        // (each camera feature: its mode and its calibration; their finer settings are on the calibration screens)
+        'eyeMode',
+        'calibrate',
+        'headMode',
+        'calibrateHead',
       ]),
     },
     group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'gameFov', 'vsync', 'xrResolution']),
@@ -348,7 +352,7 @@ function settingsById(state, env) {
     },
     {
       id: 'eyeMode',
-      label: `Eye Aiming: ${EYE_LABELS[eyeAiming ? state.eyeMode : 'off'] ?? 'Off'}`,
+      label: `Eye Aiming (Experimental): ${EYE_LABELS[eyeAiming ? state.eyeMode : 'off'] ?? 'Off'}`,
       icon: eyeAiming ? 'eyeOn' : 'eyeOff',
       disabled: camera < 0,
       dropdown: camera >= 0 ? dropdown(state, 'eyeMode', EYE_MODES.map((m) => ({ value: m, label: EYE_LABELS[m], icon: m === 'off' ? 'eyeOff' : 'eyeOn' })), eyeAiming ? state.eyeMode : 'off') : undefined,

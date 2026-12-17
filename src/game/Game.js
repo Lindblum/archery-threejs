@@ -37,6 +37,8 @@ import { BODY as EDGE, CLEAR_BONUS_PER_SECOND, COUNTDOWN_SECONDS, FACE_HEIGHT, P
 import { playBeep, playEnd, playHit, playLoose, playScore, playWarn, startCreak } from '../sound.js';
 import { XRPlay } from './xr.js';
 import { HeadWindow, windowProjection, windowTangents } from '../eye/head.js';
+import { cameraTurn } from '../eye/display.js';
+import { drawEdgeArrow } from '../eye/edgeArrow.js';
 
 const EYE_HEIGHT = 1.62;
 const BODY = 0.35; // the player's radius, against walls and trunks
@@ -46,7 +48,7 @@ const WALK_DRAWN = 1.6;
 const PATH_POINTS = 300; // the arrow path's most points, one each 1/60 s of flight (5 s)
 const PATH_SKIP = 1.5; // m of it not drawn (in front of the eyes)
 export const FOV = 72; // (the default: Display → Field of View sets it)
-const DRAWN_ZOOM = 46 / 72; // at full draw, the view this much of it
+const DRAWN_ZOOM = 1.1; // at full draw, the view magnified this much (10%)
 const RAISE_S = 0.28; // raising or lowering the bow
 const PULL_S = 1.15; // pulling to full draw
 const NOCK_S = 0.5; // the next arrow on the string
@@ -262,6 +264,7 @@ export class Game {
     if (settings.view && settings.view !== before.view) this.resize();
     if (s.handedness !== before.handedness) this.applyHandedness();
     this.input.padId = this.settings.gamepad;
+    if (settings.headDisplay !== undefined) this.head.turn = cameraTurn(s.headDisplay);
   }
 
   /**
@@ -496,7 +499,8 @@ export class Game {
       this.camera.rotation.set(this.player.pitch + sway.pitch * DEG, this.player.yaw + sway.yaw * DEG, 0);
       const b = this.bowState;
       const base = this.baseFov();
-      const fov = base * (1 + (DRAWN_ZOOM - 1) * b.raise * (0.35 + 0.65 * b.pull));
+      const zoomed = 1 + (DRAWN_ZOOM - 1) * b.raise * (0.35 + 0.65 * b.pull);
+      const fov = (2 * Math.atan(Math.tan((base * DEG) / 2) / zoomed)) / DEG;
       if (Math.abs(fov - this.camera.fov) > 0.01) {
         this.camera.fov = fov;
         this.camera.updateProjectionMatrix();
@@ -623,12 +627,24 @@ export class Game {
     // Window: the view your display fills from home (its real size, Calibrate Eye Aiming's or Head
     // Tracking's), narrowed with the game's zoom as the bow's drawn; Move, the game's own
     let tanY = Math.tan((cam.fov * DEG) / 2) / cam.zoom;
-    if (window && this.settings.headDisplay) tanY = windowTangents(this.settings.headDisplay, head.d, cam.aspect).tanY * (tanY / Math.tan((this.baseFov() * DEG) / 2));
+    // (head.d: home to the camera; the display sits Camera Depth behind it)
+    const toDisplay = head.d + (this.settings.headDisplay?.cameraZ ?? 0);
+    // (Window: through the browser's part of the display where it sits, its middle off home's straight
+    // ahead by cx, cy; the draw's zoom narrows it about its middle)
+    let cx = 0;
+    let cy = 0;
+    if (window && this.settings.headDisplay) {
+      const zoom = tanY / Math.tan((this.baseFov() * DEG) / 2);
+      const t = windowTangents(this.settings.headDisplay, toDisplay, cam.aspect, head.home);
+      tanY = t.tanY * zoom;
+      cx = t.cx * zoom;
+      cy = t.cy * zoom;
+    }
     // (the window's plane: Window Depth's metres into the world, in the head's cm; 0, the screen's own place, a real window)
-    const d = this.settings.headWindow > 0 ? this.settings.headWindow / k : head.d;
-    if (window) windowProjection(cam, tanY * cam.aspect, tanY, d, head.x, head.y, head.z);
+    const d = this.settings.headWindow > 0 ? this.settings.headWindow / k : toDisplay;
+    if (window) windowProjection(cam, tanY * cam.aspect, tanY, d, head.x, head.y, head.z, cx, cy);
     else if (this.headView?.window) cam.updateProjectionMatrix();
-    this.headView = { ...head, d, base, k, tanY, window };
+    this.headView = { ...head, d, base, k, tanY, cx, cy, window };
   }
 
   /** The game camera's field of view (degrees, top to bottom) with the bow lowered: Display → Field of View. */
@@ -950,7 +966,7 @@ export class Game {
         camera.position.copy(hv.base).add(new THREE.Vector3(x, hv.y, hv.z).multiplyScalar(hv.k).applyQuaternion(this.camera.quaternion));
         camera.quaternion.copy(this.camera.quaternion);
         camera.updateMatrixWorld();
-        windowProjection(camera, hv.tanY * aspect, hv.tanY, hv.d, x, hv.y, hv.z);
+        windowProjection(camera, hv.tanY * aspect, hv.tanY, hv.d, x, hv.y, hv.z, hv.cx, hv.cy);
         return { x: (i * w) / 2, width: w / 2, camera, squeeze: full ? 1 : 0.5, ndcX: full ? 2 : 1 };
       });
     }
@@ -984,49 +1000,7 @@ export class Game {
    * view's half-size, about its middle (where `g` stands).
    */
   drawTrackGuide(g, guide, hw, hh) {
-    const text = 'Move head';
-    // the menu's font and size (14px × Accessibility → Text Size)
-    const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--text-scale')) || 1;
-    const len = Math.hypot(guide.x, guide.y);
-    g.save();
-    g.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 180);
-    g.font = `${14 * scale}px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillStyle = '#ffc85a';
-    g.strokeStyle = '#ffc85a';
-    g.shadowColor = 'rgba(0, 0, 0, 0.7)';
-    g.shadowBlur = 6;
-    if (len < 1e-3) {
-      g.fillText(text, 0, -hh + 64);
-      g.restore();
-      return;
-    }
-    // on the edge the head has gone toward (the far side from home), pointing back in:
-    // its tail where a line from the middle meets that edge, inset, its tip toward the middle
-    const ux = guide.x / len;
-    const uy = -guide.y / len;
-    const ex = hw - 46;
-    const ey = hh - 46;
-    const t = Math.min(Math.abs(ux) > 1e-6 ? ex / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-6 ? ey / Math.abs(uy) : Infinity);
-    const S = 26;
-    const tx = -ux * t + ux * S * 1.6;
-    const ty = -uy * t + uy * S * 1.6;
-    g.lineWidth = 6;
-    g.lineCap = 'round';
-    g.lineJoin = 'round';
-    g.beginPath();
-    g.moveTo(tx - ux * S * 1.6, ty - uy * S * 1.6);
-    g.lineTo(tx, ty);
-    g.moveTo(tx - ux * S - uy * S * 0.7, ty - uy * S + ux * S * 0.7);
-    g.lineTo(tx, ty);
-    g.lineTo(tx - ux * S + uy * S * 0.7, ty - uy * S - ux * S * 0.7);
-    g.stroke();
-    // the words beside it, toward the middle
-    const lx = Math.max(-hw + 60, Math.min(hw - 60, tx + ux * 70));
-    const ly = Math.max(-hh + 20, Math.min(hh - 12, ty + uy * 50));
-    g.fillText(text, lx, ly);
-    g.restore();
+    drawEdgeArrow(g, hw, hh, guide.x, -guide.y);
   }
 
   /** The overlay: per eye, the targets' markers, the points scored, the reticle and the pins, the gaze. */
