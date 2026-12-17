@@ -1,8 +1,8 @@
 // The page: the game (game/Game.js) filling the window, Options in the top-left corner (Hud.jsx,
 // menu.js), the round's clock and score at the top (or Practice's note), the cards after a round
-// (the result and a name for the board, the leaderboards), and the eye-aim calibration
+// (the result and a name for its top scores; the best of each course at the foot of Options), and the eye-aim calibration
 // (eye/EyeWizard.jsx). It starts in Practice; Options → Game → Course starts a round. The settings are kept in
-// localStorage, as are the leaderboard and each camera's eye calibration. In XR (View Mode → XR:
+// localStorage, as are the top scores and each camera's eye calibration. In XR (View Mode → XR:
 // HMD Stereo) the game draws Options and the cards on panels of its own (game/xr.js), from the same
 // models; the aiming settings there are disabled, and the eye tracker and gyro are off.
 
@@ -129,7 +129,7 @@ const loadCalibrations = () => {
 /** `id` added to the list, or taken out if there; added, it closes the others at its level (threejs-ui). */
 const toggleAlone = (id, siblings) => (list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list.filter((x) => !siblings.includes(x)), id]);
 
-/** The courses with a leaderboard (all but Practice). */
+/** The courses with top scores (all but Practice). */
 const RANKED = COURSES.filter((c) => c.id !== PRACTICE);
 
 const isPhoneOrHeadset = () => /OculusBrowser|Quest|Pico/i.test(navigator.userAgent);
@@ -165,10 +165,16 @@ export default function App() {
   const [clearArmed, setClearArmed] = useState(false);
   const [textSizeDrag, setTextSizeDrag] = useState(null);
   const [snap, setSnap] = useState(null);
-  const [boardCourse, setBoardCourse] = useState(RANKED[0].id);
   const [boardVersion, setBoardVersion] = useState(0); // (read again after a save or a clear)
-  const board = useMemo(() => loadBoard(boardCourse), [boardCourse, boardVersion]);
-  const [showBoard, setShowBoard] = useState(false);
+  // the bottom of Options: each course's best round (Practice has none)
+  const topScores = useMemo(
+    () =>
+      RANKED.map((c) => {
+        const best = loadBoard(c.id)[0];
+        return [c.name, best ? `${best.score} · ${best.name}` : '–'];
+      }),
+    [boardVersion],
+  );
   const [saved, setSaved] = useState(null); // the place the last round took on the board
   const [name, setName] = useState(lastName);
   const [wizard, setWizard] = useState(() => import.meta.env.DEV && new URLSearchParams(location.search).has('wizard'));
@@ -388,51 +394,26 @@ export default function App() {
   /** A round of course `id` (Practice: back to practice); this course again if none given. */
   const startRound = useCallback((id) => {
     playTick();
-    setShowBoard(false);
     setSaved(null);
     setOpen(false);
     game.current?.startRound(id);
     if (getLastInput() === 'mk') game.current?.lock();
   }, []);
   const toPractice = useCallback(() => startRound(PRACTICE), [startRound]);
-  const openBoard = useCallback((id) => {
-    setBoardCourse(id && id !== PRACTICE ? id : RANKED[0].id);
-    setBoardVersion((v) => v + 1);
-    setShowBoard(true);
-  }, []);
-  const stepBoard = useCallback((by) => {
-    playTick();
-    setBoardCourse((id) => RANKED[(RANKED.findIndex((c) => c.id === id) + by + RANKED.length) % RANKED.length].id);
-  }, []);
   const saveScore = useCallback(() => {
     if (!result) return;
     playTick();
     const entry = { course: result.course, name: name.trim().slice(0, 16) || 'Archer', score: result.score, hits: result.hits, total: result.total, arrows: result.arrows, bullseyes: result.bullseyes, timeLeft: result.timeLeft, aim: result.aim, date: Date.now() };
     setSaved({ place: addToBoard(entry), date: entry.date });
-    openBoard(result.course);
-  }, [name, result, openBoard]);
-  const closeBoard = useCallback(() => {
-    playTick();
-    setShowBoard(false);
-  }, []);
-  const card = !open && !anyWizard && (showBoard || phase === 'done');
+    setBoardVersion((v) => v + 1);
+  }, [name, result]);
+  const card = !open && !anyWizard && phase === 'done';
   useEffect(() => {
     cardNav.primary = cardNav.secondary = cardNav.tertiary = cardNav.prev = cardNav.next = null;
     if (!card) return;
-    if (showBoard) {
-      cardNav.primary = () => startRound(boardCourse);
-      cardNav.secondary = closeBoard;
-      cardNav.prev = () => stepBoard(-1);
-      cardNav.next = () => stepBoard(1);
-      return;
-    }
     cardNav.primary = qualifies ? saveScore : () => startRound();
-    cardNav.secondary = () => {
-      playTick();
-      openBoard(result?.course);
-    };
-    cardNav.tertiary = toPractice;
-  }, [card, qualifies, showBoard, boardCourse, result, saveScore, startRound, toPractice, closeBoard, stepBoard, openBoard]);
+    cardNav.secondary = cardNav.tertiary = toPractice;
+  }, [card, qualifies, saveScore, startRound, toPractice]);
 
   // the menu
   const env = useMemo(
@@ -442,6 +423,7 @@ export default function App() {
       input,
       inRound: phase === 'playing' || phase === 'countdown',
       course,
+      topScores,
       gamepads: pads,
       gyro: { supported: gyroSupported(), name: gyro, status: gyroStatus },
       cameras,
@@ -449,7 +431,7 @@ export default function App() {
       eye: { calibrated: Boolean(calibration), error: calibration ? calibration.error * calibration.width : 0 },
       head: { calibrated: Boolean(headCal) },
     }),
-    [input, phase, course, pads, gyro, gyroStatus, cameras, cameraProblem, calibration, xrSupported, inXR],
+    [input, phase, course, pads, gyro, gyroStatus, cameras, cameraProblem, calibration, xrSupported, inXR, topScores],
   );
   const labelEnv = useMemo(() => ({ views: env.views }), [env.views]);
   const labels = useMemo(() => possibleLabels(labelEnv), [labelEnv]);
@@ -571,10 +553,6 @@ export default function App() {
       case 'movement':
         set({ movement: settings.movement === 'teleport' ? 'smooth' : 'teleport' });
         break;
-      case 'leaderboard':
-        setOpen(false);
-        openBoard(course);
-        break;
       case 'gatherArrows':
         game.current?.gatherArrows();
         break;
@@ -620,10 +598,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e) => {
       if (e.repeat || e.defaultPrevented || anyWizard || e.target.closest?.('input, textarea, select')) return;
-      if (e.code === 'Escape' && showBoard && cardNav.secondary && !open) {
-        e.preventDefault();
-        cardNav.secondary();
-      } else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Escape') {
+      if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Escape') {
         // (the Esc that freed the mouse: it has opened Options already)
         if (e.code === 'Escape' && performance.now() - lockLostAt.current < 300) return;
         e.preventDefault();
@@ -651,24 +626,17 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [anyWizard, open, showBoard, inXR, settings.camera]);
+  }, [anyWizard, open, inXR, settings.camera]);
 
   // XR: Options and the cards on the game's own panels
   const onCardSelect = (id) => {
     if (id === 'card:save') saveScore();
     else if (id === 'card:again') startRound();
     else if (id === 'card:practice') toPractice();
-    else if (id === 'card:board') {
-      playTick();
-      openBoard(result?.course);
-    } else if (id === 'card:prev') stepBoard(-1);
-    else if (id === 'card:next') stepBoard(1);
-    else if (id === 'card:play') startRound(boardCourse);
-    else if (id === 'card:close') closeBoard();
   };
   const cardSelectRef = useRef(onCardSelect);
   cardSelectRef.current = onCardSelect;
-  const xrCard = inXR && card ? xrCardPanel({ showBoard, boardCourse, board, saved, result, qualifies, name }) : null;
+  const xrCard = inXR && card ? xrCardPanel({ result, qualifies, name }) : null;
   useEffect(() => {
     game.current?.setXRPanels({
       menu: inXR && open ? optionsShown : null,
@@ -690,20 +658,7 @@ export default function App() {
       {phase === 'practice' && !card && <Eyes sbs={sbs}>{<PracticeHud snap={snap} />}</Eyes>}
       {card && (
         <div className="card-layer">
-          {showBoard ? (
-            <BoardCard course={boardCourse} board={board} highlight={saved?.date} onPlay={() => startRound(boardCourse)} onStep={stepBoard} onClose={closeBoard} />
-          ) : (
-            <ResultCard
-              result={result}
-              qualifies={qualifies}
-              name={name}
-              setName={setName}
-              onSave={saveScore}
-              onPlay={() => startRound()}
-              onPractice={toPractice}
-              onBoard={() => openBoard(result?.course)}
-            />
-          )}
+          <ResultCard result={result} qualifies={qualifies} name={name} setName={setName} onSave={saveScore} onPlay={() => startRound()} onPractice={toPractice} />
         </div>
       )}
       <Hud panels={panels} onSelect={onSelect} sbs={sbs} resizable />
@@ -821,7 +776,7 @@ function PracticeHud({ snap }) {
   );
 }
 
-function ResultCard({ result, qualifies, name, setName, onSave, onPlay, onPractice, onBoard }) {
+function ResultCard({ result, qualifies, name, setName, onSave, onPlay, onPractice }) {
   if (!result) return null;
   return (
     <div className="card">
@@ -862,7 +817,7 @@ function ResultCard({ result, qualifies, name, setName, onSave, onPlay, onPracti
       </div>
       {qualifies ? (
         <>
-          <p className="muted">A place on the leaderboard: your name?</p>
+          <p className="muted">A top score: your name?</p>
           <form
             className="card-buttons"
             onSubmit={(e) => {
@@ -884,36 +839,15 @@ function ResultCard({ result, qualifies, name, setName, onSave, onPlay, onPracti
           <button className="menu-btn" onClick={onPractice}>
             Practice
           </button>
-          <button className="menu-btn" onClick={onBoard}>
-            Leaderboard
-          </button>
         </div>
       )}
     </div>
   );
 }
 
-/** XR: the result or the leaderboard as a panel (xrPanel.js): a title, a well of rows, buttons. */
-function xrCardPanel({ showBoard, boardCourse, board, saved, result, qualifies, name }) {
+/** XR: the result as a panel (xrPanel.js): a title, a well of rows, buttons. */
+function xrCardPanel({ result, qualifies, name }) {
   const toggle = { id: 'card:toggle', icon: 'trophy' };
-  if (showBoard) {
-    const rows = board.length
-      ? board.slice(0, 10).map((e, i) => [`${i + 1}. ${e.name}${e.date === saved?.date ? '  (you)' : ''}`, `${e.score} pts · ${e.hits} / ${e.total} · ${e.aim || 'no assist'}`])
-      : [['No rounds yet', 'kept on this device']];
-    return {
-      toggle,
-      title: `Leaderboard: ${courseById(boardCourse).name}`,
-      open: true,
-      minWidth: 900,
-      items: [
-        { id: 'card:well', well: rows },
-        { id: 'card:play', label: 'Play This Course', icon: 'play', primary: true },
-        { id: 'card:prev', label: '‹ Previous Course' },
-        { id: 'card:next', label: 'Next Course ›' },
-        { id: 'card:close', label: 'Back' },
-      ],
-    };
-  }
   if (!result) return null;
   const rows = [
     ['Targets', `${result.hits} / ${result.total}`],
@@ -930,73 +864,13 @@ function xrCardPanel({ showBoard, boardCourse, board, saved, result, qualifies, 
     : [
         { id: 'card:again', label: 'Play Again', icon: 'play', primary: true },
         { id: 'card:practice', label: 'Practice', icon: 'target' },
-        { id: 'card:board', label: 'Leaderboard', icon: 'trophy' },
       ];
   return {
     toggle,
     title: `${result.courseName}: ${result.cleared ? 'cleared!' : "time's up"}`,
-    status: [`${result.score} points${qualifies ? ': a place on the leaderboard' : ''}`],
+    status: [`${result.score} points${qualifies ? ': a top score' : ''}`],
     open: true,
     minWidth: 760,
     items: [{ id: 'card:well', well: rows }, ...buttons],
   };
-}
-
-function BoardCard({ course, board, highlight, onPlay, onStep, onClose }) {
-  return (
-    <div className="card">
-      <h1>Leaderboard</h1>
-      <div className="board-tabs">
-        <button className="menu-btn" onClick={() => onStep(-1)} aria-label="Previous course">
-          ‹
-        </button>
-        <span className="board-course">{courseById(course).name}</span>
-        <button className="menu-btn" onClick={() => onStep(1)} aria-label="Next course">
-          ›
-        </button>
-      </div>
-      {board.length ? (
-        <table className="board">
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Name</th>
-              <th>Score</th>
-              <th>Targets</th>
-              <th>Arrows</th>
-              <th>Aim</th>
-              <th>Date</th>
-            </tr>
-          </thead>
-          <tbody>
-            {board.map((e, i) => (
-              <tr key={e.date} className={e.date === highlight ? 'mine' : undefined}>
-                <td>{i + 1}</td>
-                <td>{e.name}</td>
-                <td>
-                  <b>{e.score}</b>
-                </td>
-                <td>
-                  {e.hits} / {e.total}
-                </td>
-                <td>{e.arrows}</td>
-                <td>{e.aim || '–'}</td>
-                <td>{new Date(e.date).toLocaleDateString()}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <p className="muted">No rounds on this course yet. Scores are kept on this device.</p>
-      )}
-      <div className="card-buttons">
-        <button className="menu-btn primary" onClick={onPlay}>
-          Play This Course
-        </button>
-        <button className="menu-btn" onClick={onClose}>
-          Back
-        </button>
-      </div>
-    </div>
-  );
 }

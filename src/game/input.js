@@ -2,7 +2,7 @@
 // (its moves while the pointer is locked to the view), and the gamepad chosen in Controls →
 // Gamepad. While Options is open, the gamepad steps through it instead (as earth-threejs's:
 // the D-pad or a stick steps, A presses, B goes back, Start opens and closes it); while a card is
-// up (a round's result, the leaderboard), A, B and X are the card's, LB / RB its tabs (cardNav).
+// up (a round's result), A, B and X are the card's (cardNav).
 //
 // Bow controls:
 //   Mouse: hold the left button to raise the bow and pull back; let go to loose. The right button

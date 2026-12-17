@@ -447,10 +447,6 @@ kbd {
   font: inherit;
   outline: none;
 }
-.board { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: calc(13px * var(--text-scale)); }
-.board th { text-align: left; color: var(--muted); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--border); }
-.board td { padding: 4px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
-.board tr.mine td { background: rgba(255, 200, 90, 0.16); }
 .toast {
   position: fixed;
   bottom: 16px;
@@ -530,19 +526,6 @@ kbd {
 .head-progress { height: 6px; border-radius: 3px; background: var(--ui-well-bg); border: 1px solid var(--ui-well-border); overflow: hidden; }
 .head-progress > div { height: 100%; background: #ffc85a; transition: width 0.1s linear; }
 
-/* the leaderboard's course, between its arrows */
-.board-tabs {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--ui-gap);
-  margin-bottom: var(--ui-gap);
-}
-.board-course {
-  min-width: calc(150px * var(--text-scale));
-  text-align: center;
-  font-weight: 600;
-}
 .chip.muted-chip {
   color: var(--muted);
   font-weight: 400;

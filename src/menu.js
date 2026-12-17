@@ -209,7 +209,7 @@ export function menuItems(state, env) {
   const input = env.input ?? 'mk';
   const controlsOpen = state.groups.includes('controls');
   return [
-    group('game', 'Game', 'target', ['course', 'leaderboard', 'gatherArrows', 'clearBoard']),
+    group('game', 'Game', 'target', ['course', 'gatherArrows', 'clearBoard']),
     {
       ...group('controls', `Controls: ${INPUT_NAMES[input]}`, 'controls', [
         'gamepad',
@@ -227,6 +227,8 @@ export function menuItems(state, env) {
     },
     group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'gameFov', 'vsync', 'xrResolution']),
     group('accessibility', 'Accessibility', 'accessibility', ['handedness', 'turning', 'movement', 'sightPins', 'arrowPath', 'volume', 'vibration', 'textSize', 'controllerGuide']),
+    // (at the foot: each course's best round on this device, read-only)
+    ...(env.topScores ? [{ id: 'topScores', well: env.topScores }] : []),
   ].map((item) => (item.id === 'controls' ? { ...item, group: { ...item.group, guide: controlsOpen ? controlsGuide(input, controlsFor(state.handedness)) : null } } : item));
 }
 
@@ -258,7 +260,6 @@ function settingsById(state, env) {
       ),
     },
     { id: 'gatherArrows', label: 'Gather Arrows', icon: 'arrow', title: 'Pick up every arrow shot (they stay where they land until then, or a new round)' },
-    { id: 'leaderboard', label: 'Leaderboard', icon: 'trophy', title: 'The best rounds on this device' },
     {
       id: 'sightPins',
       label: `Sight Pins: ${onOff(state.sightPins)}`,
@@ -267,7 +268,7 @@ function settingsById(state, env) {
     },
     {
       id: 'clearBoard',
-      label: state.clearArmed ? 'Clear Leaderboard: Press Again' : 'Clear Leaderboard',
+      label: state.clearArmed ? 'Clear Top Scores: Press Again' : 'Clear Top Scores',
       icon: 'delete',
       title: 'Forget every score kept on this device',
     },

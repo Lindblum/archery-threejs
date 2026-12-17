@@ -1,6 +1,6 @@
 // The courses: where the targets stand, where the player may walk, what's in the way, and how
 // long a round lasts. The game starts in Practice (no clock, no score kept); Options → Game →
-// Course picks one of the five courses for a round, each with its own leaderboard.
+// Course picks one of the five courses for a round, each with its own top scores.
 //
 // Coordinates: metres, y up; the player starts at `start` looking toward -z (turned by `yaw`).
 // A target's `at` is its foot; it faces `face` ([x, z], the start's place unless given), and if it

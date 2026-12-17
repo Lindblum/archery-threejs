@@ -14,7 +14,7 @@
 // panel its stick scrolls the panel instead.
 //
 // The panels (xrPanel.js): Options (B or Y opens and closes it; it stands where you look), with the
-// View panel's one button beneath it (the monitor: back to Normal), and the result and leaderboard
+// View panel's one button beneath it (the monitor: back to Normal), and the result
 // cards between rounds. A controller's trigger presses, drags a slider. A grip pointed at a panel
 // takes it: it follows that hand, whose stick pushes it away or reels it in (up / down) and rolls it
 // about the ray (left / right), as in xr-music-threejs; meanwhile that stick neither walks nor turns.
@@ -110,7 +110,7 @@ export class XRPlay {
       return hand;
     });
 
-    // the panels: Options, and a card (the result, the leaderboard)
+    // the panels: Options, and a card (the result)
     this.menu = { panel: new XRPanel(), anchor: new THREE.Group(), onSelect: null, placed: false };
     this.card = { panel: new XRPanel(), anchor: new THREE.Group(), onSelect: null, placed: false };
     for (const p of [this.menu, this.card]) {

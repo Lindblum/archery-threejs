@@ -554,21 +554,43 @@ export class Game {
       if (hit) break;
     }
     line.geometry.setDrawRange(0, n);
+    // what of it the eyes can see: a point behind a target, a tree or a wall is hidden (so a dot past the
+    // target's face shows it would fly beyond; on the face, it shows). Every other point is tested, the
+    // ones between take the one before; the landing point always. (XR: the line is depth-tested already.)
+    const eye = this.camera.getWorldPosition(new THREE.Vector3());
+    const p = new THREE.Vector3();
+    const seen = (i) => {
+      p.fromBufferAttribute(pos, i);
+      const d = p.distanceTo(eye);
+      if (d < 0.05) return true;
+      p.lerp(eye, 0.03 / d); // (a little toward the eye: off the surface it lands on)
+      return !this.arrows.firstHit(eye, p, this.world);
+    };
+    const shown = new Array(n);
+    for (let i = 0; i < n; i++) {
+      if (i === n - 1) shown[i] = seen(i);
+      else if (xr) shown[i] = true;
+      else shown[i] = i % 2 ? shown[i - 1] : seen(i);
+    }
+    this.pathEndSeen = n > 0 && shown[n - 1];
     if (n > 0) {
       // the same size to the eye however far (about 0.7°)
       this.pathDot.position.fromBufferAttribute(pos, n - 1);
       this.pathDot.scale.setScalar(Math.max(0.5, (0.006 * this.pathDot.position.distanceTo(this.camera.position)) / 0.06));
     }
-    this.pathDot.visible = xr && n > 0;
+    this.pathDot.visible = xr && n > 0 && this.pathEndSeen;
     // the spread: where 19 shots in 20 land (two sd of the shot's random turn), round the dot
     this.pathSpread = n > 0 ? this.pathDot.position.distanceTo(shot.from) * Math.tan(2 * shotSpread(shot.pull) * DEG) : 0;
-    this.pathZone.visible = xr && n > 0;
+    this.pathZone.visible = xr && n > 0 && this.pathEndSeen;
     if (this.pathZone.visible) {
       this.pathZone.position.copy(this.pathDot.position);
       this.pathZone.scale.setScalar(Math.max(0.05, this.pathSpread));
       this.pathZone.lookAt(this.camera.getWorldPosition(new THREE.Vector3()));
     }
-    if (!xr) this.pathPoints = Array.from({ length: n }, (_, i) => new THREE.Vector3().fromBufferAttribute(pos, i));
+    if (!xr) {
+      this.pathPoints = Array.from({ length: n }, (_, i) => new THREE.Vector3().fromBufferAttribute(pos, i));
+      this.pathShown = shown;
+    }
     pos.needsUpdate = true;
     line.computeLineDistances();
   }
@@ -605,9 +627,9 @@ export class Game {
   /**
    * Head Tracking: the camera moved by the head's offset from home (`head`, cm, eye/head.js; ×
    * Head Parallax, 1: real size); in Window, its frustum made a window's too, the screen's edges
-   * fixed. The bow (the holder) stays at the home eye while it's only raised, and comes with the head
-   * as it's drawn (the string hand anchored at the face), so drawing's zoom doesn't throw it aside and
-   * the arrow leaves from where the bow is seen. With no head, the camera's own frustum back.
+   * fixed. The bow (the holder) stays at the home eye, raised or drawn, so moving the head shows it
+   * from another angle; the arrow leaves from where the bow is seen. With no head, the camera's own
+   * frustum back.
    */
   applyHead(head) {
     const cam = this.camera;
@@ -620,9 +642,7 @@ export class Game {
     const k = 0.01 * (this.settings.headParallax ?? 1);
     cam.position.add(new THREE.Vector3(head.x, head.y, head.z).multiplyScalar(k).applyQuaternion(cam.quaternion));
     cam.updateMatrixWorld();
-    const pull = this.bowState.pull;
-    const anchor = pull * pull * (3 - 2 * pull);
-    this.holder.position.lerpVectors(base, cam.position, anchor);
+    this.holder.position.copy(base);
     const window = this.settings.headMode === 'window';
     // Window: the view your display fills from home (its real size, Calibrate Eye Aiming's or Head
     // Tracking's), narrowed with the game's zoom as the bow's drawn; Move, the game's own
@@ -838,7 +858,7 @@ export class Game {
    * The bow's held below and left of the eye, so the arrow flies that far beside the reticle's line.
    */
   shotLine() {
-    // (with Head Tracking, applyHead placed it, between the home eye and the head)
+    // (with Head Tracking, applyHead placed it, at the home eye)
     if (!this.headView) this.holder.position.copy(this.camera.position);
     this.holder.quaternion.copy(this.camera.quaternion);
     this.holder.updateMatrixWorld(true);
@@ -1066,34 +1086,43 @@ export class Game {
       }
       // Show Arrow Path (windowed): the flight on the overlay, over the bow, dashed, a ring where it lands
       if (this.pathPoints && !this.xr?.presenting) {
-        const pts = this.pathPoints.map(project).filter(Boolean);
-        if (pts.length > 1) {
+        const pts = this.pathPoints.map(project);
+        if (pts.filter(Boolean).length > 1) {
           g.save();
           g.strokeStyle = 'rgba(255, 209, 102, 0.9)';
           g.lineWidth = 2;
           g.setLineDash([7, 6]);
           g.beginPath();
-          g.moveTo(pts[0].x, pts[0].y);
-          for (const q of pts.slice(1)) g.lineTo(q.x, q.y);
+          // (only the stretches in sight: hidden behind a target, a tree or a wall, it breaks off)
+          let pen = false;
+          pts.forEach((q, i) => {
+            const on = q && this.pathShown?.[i] !== false;
+            if (on && pen) g.lineTo(q.x, q.y);
+            else if (on) g.moveTo(q.x, q.y);
+            pen = on;
+          });
           g.stroke();
-          const end = pts[pts.length - 1];
-          // the spread: a faint disc as wide as where 19 shots in 20 land
-          const last = this.pathPoints[this.pathPoints.length - 1];
-          const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
-          const edge = project(last.clone().addScaledVector(right, this.pathSpread ?? 0));
-          if (edge) {
-            const rad = Math.hypot(edge.x - end.x, edge.y - end.y);
-            if (rad > 5) {
-              g.fillStyle = 'rgba(255, 209, 102, 0.16)';
-              g.beginPath();
-              g.arc(end.x, end.y, rad, 0, Math.PI * 2);
-              g.fill();
+          const end = this.pathEndSeen ? pts[pts.length - 1] : null;
+          // (the landing dot and its spread: only if that point's in sight)
+          if (end) {
+            // the spread: a faint disc as wide as where 19 shots in 20 land
+            const last = this.pathPoints[this.pathPoints.length - 1];
+            const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+            const edge = project(last.clone().addScaledVector(right, this.pathSpread ?? 0));
+            if (edge) {
+              const rad = Math.hypot(edge.x - end.x, edge.y - end.y);
+              if (rad > 5) {
+                g.fillStyle = 'rgba(255, 209, 102, 0.16)';
+                g.beginPath();
+                g.arc(end.x, end.y, rad, 0, Math.PI * 2);
+                g.fill();
+              }
             }
+            g.fillStyle = 'rgba(255, 209, 102, 0.95)';
+            g.beginPath();
+            g.arc(end.x, end.y, 4, 0, Math.PI * 2);
+            g.fill();
           }
-          g.fillStyle = 'rgba(255, 209, 102, 0.95)';
-          g.beginPath();
-          g.arc(end.x, end.y, 4, 0, Math.PI * 2);
-          g.fill();
           g.restore();
         }
       }

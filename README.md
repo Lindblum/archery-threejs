@@ -1,7 +1,7 @@
 # Archery
 
 Archery in the browser ([three.js](https://threejs.org), React, Vite). Practise on the open range, or pick
-one of five timed courses (Options → Game → Course); each keeps its own leaderboard on this device. Also a
+one of five timed courses (Options → Game → Course); each keeps its top scores on this device, the best shown at the foot of Options. Also a
 test bed for gyro aim, webcam eye aiming and head tracking (MediaPipe's
 [face landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker)). The menu is shared
 with the other three.js projects (`../threejs-ui/README.md`).
@@ -49,7 +49,7 @@ settings are disabled in XR.
 | Long Alley | 1:30 | 9 | A 125 m walled lane with side bays. |
 
 A target scores once: ring (1–10) × (1 + distance ÷ 25 m), plus 5 a second left for clearing them all.
-Results and leaderboards record the aim assists used.
+Results and top scores record the aim assists used.
 
 ## Aim assists (Options → Controls)
 
