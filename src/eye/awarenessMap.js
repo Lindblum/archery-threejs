@@ -1,4 +1,4 @@
-// The calibration's 3D awareness map: a wireframe of what Face Aiming believes about the room, drawn
+// The calibration's 3D awareness map: a wireframe of what Head Aiming believes about the room, drawn
 // on a 2D canvas. In the camera's own space (cm; the camera at the origin looking along -z, y up, x to
 // the player's left, as MediaPipe's pose is given):
 //   - the display: the rectangle the player describes (display.js), on the camera's plane (z = 0),
@@ -7,7 +7,7 @@
 //   - the head: an oval (three rings) at its place, turned by its pose; and, once calibrated, the
 //     zone it was in while calibrating, a dashed box (the head drawn amber when well out of it);
 //   - the eyes: an oval each (as the camera's picture draws them); the nose, a cone the way the face points, and a sight line
-//     from its tip to where Face Aiming aims, at its place in the browser's rectangle (before any aim, where the face's ray
+//     from its tip to where Head Aiming aims, at its place in the browser's rectangle (before any aim, where the face's ray
 //     meets the display's plane), marked.
 // The view stays put however the head moves: it looks at a fixed point (`target`, moved only by
 // panning), turned by a right drag or the right stick, panned by a left drag, zoomed by the wheel.
@@ -374,7 +374,7 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
   const inPage = page && page[0].map((v, k) => v + (page[1][k] - v) * clamp01(gazeAt.x) + (page[3][k] - v) * clamp01(gazeAt.y));
   const hit = inPage ? D(inPage) : t != null ? D(hd.map((v, k) => v + dd[k] * t)) : null;
 
-  // the sight line, from the nose's tip to where Face Aiming aims
+  // the sight line, from the nose's tip to where Head Aiming aims
   const tip = toWorld(noseTip(latest?.parts));
   if (hit) line([tip, hit], 'rgba(90, 160, 255, 0.9)', 1.4, false, [1.5, 4]); // (the aim reticle's blue)
   if (hit) {
@@ -387,6 +387,6 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
       g.arc(q[0], q[1], 8 * r, 0, Math.PI * 2);
       g.stroke();
     }
-    label(hit, inPage ? 'Face aim' : 'Face aim on display', '#9cc6ff');
+    label(hit, inPage ? 'Head aim' : 'Head aim on display', '#9cc6ff');
   }
 }

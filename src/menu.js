@@ -5,7 +5,7 @@
 // act when pressed.
 //
 // Controls differs from the other projects' (a group with no settings): it has the gamepad and
-// aim settings first, Gyro Aiming, Face Aiming and Head Tracking each a submenu of their own (one
+// aim settings first, Gyro Aiming, Head Aiming and Head Tracking each a submenu of their own (one
 // open at a time), then the shared drawing of the input last touched. In XR the
 // aiming settings (the mouse's, the gyro's, the eyes') are disabled: the bow is aimed by hand.
 
@@ -69,7 +69,7 @@ const NO_PHONE_XR = "Not in this game: it's played in a headset";
 const NO_HEADSET = 'Needs a WebXR headset (its browser, or a PC browser with a headset connected)';
 const NOT_IN_XR = 'Not used in XR: you aim the bow with your hands';
 /** In XR, these settings don't apply: disabled there. */
-const XR_UNUSED = ['aimSensitivity', 'invertY', 'gyroMode', 'findGyro', 'gyroSensitivity', 'camera', 'calibrate', 'eyeMode', 'eyeSensitivity', 'eyeSmoothing', 'headMode', 'calibrateHead', 'headParallax', 'headWindow', 'gameFov'];
+const XR_UNUSED = ['aimSensitivity', 'invertY', 'gyroMode', 'findGyro', 'gyroSensitivity', 'camera', 'calibrate', 'eyeMode', 'eyeSensitivity', 'eyeSmoothing', 'headMode', 'headParallax', 'headWindow', 'gameFov'];
 /** Accessibility → Handedness: which hand draws (the bow in the other). */
 export const HANDEDNESS = ['right', 'left'];
 const HANDEDNESS_LABELS = { right: 'Right-Handed', left: 'Left-Handed' };
@@ -84,10 +84,10 @@ export function availableViews(env) {
   return VIEWS.filter((view) => (SCREEN_STEREO_VIEWS.includes(view) ? !env.headset : view === 'normal' || (view === 'hmd' && env.xr)));
 }
 
-/** Controls → Gyro Aiming and Face Aiming, in list order. */
+/** Controls → Gyro Aiming and Head Aiming, in list order. */
 export const GYRO_MODES = ['off', 'drawn', 'always'];
 const GYRO_LABELS = { off: 'Off', drawn: 'While Drawn', always: 'Always' };
-/** Face Aiming: off, or on (the view turns toward where your face points; the arrow still flies where the bow points). */
+/** Head Aiming: off, or on (the view turns toward where your face points; the arrow still flies where the bow points). */
 // (Always keeps its old id, 'steer', so a saved On stays on)
 export const EYE_MODES = ['off', 'drawn', 'steer'];
 const EYE_LABELS = { off: 'Off', drawn: 'While Drawn', steer: 'Always' };
@@ -219,11 +219,10 @@ export function menuItems(state, env) {
         'gyroMode',
         'gyroSensitivity', // (Find Gyro Controller hidden: the pads have been found without it; 'findGyro' still works)
         'camera',
-        // (each camera feature: its mode and its calibration; their finer settings are on the calibration screens)
-        'eyeMode',
+        // (the camera's features, each turned on by itself; their calibrations and finer settings in one panel)
         'calibrate',
         'headMode',
-        'calibrateHead',
+        'eyeMode',
       ]),
     },
     group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'gameFov', 'vsync', 'xrResolution']),
@@ -241,7 +240,7 @@ function settingsById(state, env) {
   const cameras = (env.cameras ?? []).filter((c) => c.deviceId);
   const currentPad = state.gamepad === 'auto' ? null : pads.find((p) => p.id === state.gamepad);
   const camera = cameras.findIndex((c) => c.deviceId === state.camera);
-  // the camera's two uses, each turned on by itself: Eye Tracking (then its calibration and Face Aiming) and Head Tracking
+  // the camera's two uses, each turned on by itself: Eye Tracking (then its calibration and Head Aiming) and Head Tracking
   const headCamera = camera >= 0;
   const headTracking = headCamera && state.headMode !== 'off' && Boolean(state.headMode);
   const eye = { ...(env.eye ?? {}), calibrated: camera >= 0 && Boolean(env.eye?.calibrated) };
@@ -343,23 +342,25 @@ function settingsById(state, env) {
         ],
         camera >= 0 ? state.camera : '',
       ),
-      title: env.cameraError ?? 'The webcam facing you, for Face Aiming and Head Tracking (choosing one asks to use it; each is turned on below)',
+      title: env.cameraError ?? 'The webcam facing you, for Head Aiming and Head Tracking (choosing one asks to use it; each is turned on below)',
     },
     {
       id: 'calibrate',
-      label: env.eye?.calibrated ? `Calibrate Face Aiming: ±${Math.round(env.eye.error)} px` : 'Calibrate Face Aiming: Not Yet',
+      label: 'Camera Tracking Calibration',
       icon: 'calibrate',
       disabled: camera < 0,
-      title: camera < 0 ? 'Choose a Camera first' : 'Point your face at red dots round the screen until the game has learned where it points (about 10 s). Key: C',
+      title: camera < 0
+        ? 'Choose a Camera first'
+        : 'One panel for the camera: your display and the camera on it, then Head Tracking and Head Aiming, each with its settings and calibration. Keys: H opens it at Head Tracking, C at Head Aiming',
     },
     {
       id: 'eyeMode',
-      label: `Face Aiming: ${EYE_LABELS[eyeAiming ? state.eyeMode : 'off'] ?? 'Off'}`,
+      label: `Head Aiming: ${EYE_LABELS[eyeAiming ? state.eyeMode : 'off'] ?? 'Off'}`,
       icon: eyeAiming ? 'eyeOn' : 'eyeOff',
       disabled: camera < 0,
       dropdown: camera >= 0 ? dropdown(state, 'eyeMode', EYE_MODES.map((m) => ({ value: m, label: EYE_LABELS[m], icon: m === 'off' ? 'eyeOff' : 'eyeOn' })), eyeAiming ? state.eyeMode : 'off') : undefined,
       title: camera >= 0
-        ? 'Like a gyro: the view turns toward where your face points, bringing it to the middle. While Drawn, only with the bow drawn; Always, all the time. The arrow still flies where the bow points. It works uncalibrated, from your display and camera settings; Calibrate Face Aiming makes it more exact'
+        ? 'Like a gyro: the view turns toward where your face points, bringing it to the middle. While Drawn, only with the bow drawn; Always, all the time. The arrow still flies where the bow points. It works uncalibrated, from your display and camera settings; Calibrate Head Aiming makes it more exact'
         : 'Choose a Camera first',
     },
     {
@@ -368,7 +369,7 @@ function settingsById(state, env) {
       icon: 'eyeOn',
       slider: { ...EYE_SENSITIVITY, value: state.eyeSensitivity },
       disabled: !eye.calibrated,
-      title: eye.calibrated ? 'How fast the view turns toward where your face points (more: quicker). How steadily the blue ring follows your face is Path Smoothing' : 'Calibrate Face Aiming first',
+      title: eye.calibrated ? 'How fast the view turns toward where your face points (more: quicker). How steadily the blue ring follows your face is Path Smoothing' : 'Calibrate Head Aiming first',
     },
     {
       id: 'eyeSmoothing',
@@ -376,7 +377,7 @@ function settingsById(state, env) {
       icon: 'smoothing',
       slider: { ...EYE_SMOOTHING, value: state.eyeSmoothing },
       disabled: !eye.calibrated,
-      title: eye.calibrated ? 'How steadily the blue ring (where your face points) follows it: more, steadier but slower to catch up; less, quicker but jittery. It steers the view, so a steadier ring turns it more smoothly' : 'Calibrate Face Aiming first',
+      title: eye.calibrated ? 'How steadily the blue ring (where your face points) follows it: more, steadier but slower to catch up; less, quicker but jittery. It steers the view, so a steadier ring turns it more smoothly' : 'Calibrate Head Aiming first',
     },
     {
       id: 'headMode',
@@ -387,13 +388,6 @@ function settingsById(state, env) {
       title: headCamera
         ? 'Experimental. The in-game camera follows your head: lean to look round things. Move: it goes where your head goes. Window: the screen also acts as a real window (lean in to see more of the world through it). R3 or the right button: where your head is now becomes home'
         : 'Choose a Camera first',
-    },
-    {
-      id: 'calibrateHead',
-      label: `Calibrate Head Tracking: ${env.head?.calibrated ? 'Done' : 'Not Yet'}`,
-      icon: 'calibrate',
-      disabled: !headCamera,
-      title: headCamera ? 'Set your home position and lean each way, so the game knows which way your head goes and how far (about 20 s). Key: H' : 'Choose a Camera first',
     },
     {
       id: 'headParallax',
@@ -606,7 +600,7 @@ function labelSets(env) {
   labels.add('Find Gyro Controller: No Gyro in It');
   labels.add('Gyro Controller: PS4-Style Controller');
   for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
-  for (const name of ['Gyro Aiming', 'Face Aiming', 'Head Tracking']) labels.add(name);
+  for (const name of ['Gyro Aiming', 'Head Aiming', 'Head Tracking']) labels.add(name);
   for (const c of COURSES) labels.add(`Course: ${c.name}`);
   return { labels: [...labels], sliderNames: [...sliderNames] };
 }

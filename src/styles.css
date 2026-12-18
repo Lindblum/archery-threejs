@@ -460,22 +460,19 @@ kbd {
   font-size: 13px;
 }
 
-/* Controls → Calibrate Face Aiming: the whole window */
-.eye-wizard { position: fixed; inset: 0; z-index: 50; background: #0b0e16; cursor: none; }
-.eye-wizard .card { cursor: auto; }
-.eye-wizard-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.eye-wizard-gaze { pointer-events: none; z-index: 2; } /* the live gaze, over the card */
-/* the calibration's card: the panels' text sizes (threejs-ui), the camera's picture, the 3D map beneath */
-.eye-wizard-card {
-  position: absolute;
-  inset: 12px; /* (the whole window) */
-  width: auto;
-  max-height: none;
-  gap: var(--ui-gap);
+/* Controls → Calibrate Head Aiming: the whole window */
+.eye-wizard { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 12px; }
+.eye-wizard.points { background: #0b0e16; cursor: none; } /* (the dots: the whole window, dark) */
+.eye-wizard-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.eye-wizard-gaze { z-index: 2; } /* the live gaze, over the panel */
+/* Camera Tracking Calibration: a menu panel (.hud) centred over the game, the menu's text sizes */
+.cal-panel {
+  width: var(--hud-width, min(1100px, 100%));
+  max-width: 100%;
+  max-height: var(--hud-height, calc(100dvh - 24px));
   font-size: calc(14px * var(--text-scale));
 }
-.eye-wizard-card h1 { display: flex; align-items: center; gap: calc(var(--ui-pad-x) + 2px); font-size: calc(16px * var(--text-scale)); font-weight: 600; }
-.eye-wizard-card h1 .icon svg { width: var(--ui-icon); height: var(--ui-icon); }
+.cal-panel .hud-body { display: flex; flex-direction: column; gap: var(--ui-gap); }
 /* the display's size and the camera's place on it: two fields to a row, the menu's look */
 .eye-display { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ui-gap); }
 /* a row of them, three to a row, each as wide (the last row's third cell is left blank): Display Width, Height,
@@ -486,6 +483,10 @@ kbd {
   .eye-display { grid-template-columns: minmax(0, 1fr); }
 }
 .eye-display .menu-btn { cursor: default; }
+/* the panel's sections (eye/CameraPanel.jsx): buttons as the menu's groups, one open at a time, their contents indented beneath */
+.cal-sections { display: flex; flex-direction: column; gap: var(--ui-gap); }
+.cal-section .label { flex: 1; }
+.cal-section-body { display: flex; flex-direction: column; gap: var(--ui-gap); padding-left: var(--ui-indent); }
 .menu-number input[type='number'] {
   flex: none;
   width: calc(64px * var(--text-scale));

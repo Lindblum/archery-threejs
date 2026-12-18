@@ -113,7 +113,7 @@ function loadSettings() {
   if (out.eyeMode === 'crosshair') out.eyeMode = 'steer'; // (Crosshair is gone: the eyes only turn the view)
   if (saved.headTrack !== undefined && saved.headMode === undefined) out.headMode = saved.headTrack ? 'move' : 'off'; // (Head Tracking was a switch)
   delete out.headTrack;
-  if (saved.eyeTrack === false) out.eyeMode = 'off'; // (Eye Tracking's switch is gone: Face Aiming's Off is it)
+  if (saved.eyeTrack === false) out.eyeMode = 'off'; // (Eye Tracking's switch is gone: Head Aiming's Off is it)
   delete out.eyeTrack;
   if (XR_VIEWS.includes(out.view)) out.view = 'normal'; // (XR is entered by a press, not on load)
   for (const [k, spec] of Object.entries(SLIDERS)) out[k] = snapToSlider(spec, saved[k]);
@@ -179,7 +179,21 @@ export default function App() {
   );
   const [saved, setSaved] = useState(null); // the place the last round took on the board
   const [name, setName] = useState(lastName);
-  const [wizard, setWizard] = useState(() => import.meta.env.DEV && new URLSearchParams(location.search).has('wizard'));
+  // Camera Tracking Calibration (one panel): which feature's map and steps it shows ('aim': Head
+  // Aiming, eye/EyeWizard.jsx; 'head': Head Tracking, eye/HeadWizard.jsx; null: closed), and which of
+  // its sections is open
+  const [calTask, setCalTask] = useState(() => (import.meta.env.DEV && new URLSearchParams(location.search).has('wizard') ? 'aim' : null));
+  const [calOpen, setCalOpen] = useState('camera');
+  const wizard = calTask === 'aim';
+  const openCalibration = (section) => {
+    setOpen(false);
+    setCalOpen(section);
+    setCalTask((t) => (section === 'aim' || section === 'head' ? section : t ?? 'head'));
+  };
+  const onCalSection = (section) => {
+    setCalOpen(section);
+    if (section === 'aim' || section === 'head') setCalTask(section);
+  };
   const [cameras, setCameras] = useState([]);
   const [cameraProblem, setCameraProblem] = useState(null);
   const [calibrations, setCalibrations] = useState(loadCalibrations);
@@ -281,7 +295,7 @@ export default function App() {
   }, [open]);
   useEffect(() => game.current?.setPaused('wizard', wizard), [wizard]);
   // Calibrate Head Tracking (eye/HeadWizard.jsx), and this camera's calibration from it
-  const [headWizard, setHeadWizard] = useState(false);
+  const headWizard = calTask === 'head';
   const anyWizard = wizard || headWizard;
   const [headCal, setHeadCal] = useState(null);
   useEffect(() => setHeadCal(loadHeadCalibration(settings.camera)), [settings.camera]);
@@ -319,8 +333,8 @@ export default function App() {
   useEffect(() => {
     if (import.meta.env.DEV && wizard && !settings.camera && cameras[0]) set({ camera: cameras[0].deviceId });
   }, [wizard, cameras, settings.camera]);
-  // the eye tracker: on while calibrating, or while Face Aiming is on with a calibration for the camera
-  // (one made before Face Aiming followed the head is set aside: it needs doing again)
+  // the eye tracker: on while calibrating, or while Head Aiming is on with a calibration for the camera
+  // (one made before Head Aiming followed the head is set aside: it needs doing again)
   const calibration = usableCalibration(calibrations[settings.camera]) ? calibrations[settings.camera] : null;
   const eyeOn = Boolean(settings.camera) && !inXR && (wizard || settings.eyeMode !== 'off');
   // (and while Head Tracking is on: it needs no calibration, only the face's place)
@@ -334,7 +348,7 @@ export default function App() {
   useEffect(() => () => tracker.stop(), [tracker]);
   // the camera tracking's guide (Game.js drawTrackGuide): with the head out of the picture, or near its
   // edge, for a moment, the way back toward home: Head Tracking's home, else your head position, else
-  // the last Face Aiming calibration's head, else the picture's middle (the direction by the head's
+  // the last Head Aiming calibration's head, else the picture's middle (the direction by the head's
   // calibrated axes, so it's the way you move)
   const guideOn = trackerOn && !anyWizard;
   const guideCal = useRef(headCal);
@@ -580,13 +594,8 @@ export default function App() {
           .then((found) => setGyroStatus(found === '' ? 'No Gyro in It' : null))
           .catch(() => setGyroStatus('Not Found'));
         break;
-      case 'calibrateHead':
-        setOpen(false);
-        setHeadWizard(true);
-        break;
       case 'calibrate':
-        setOpen(false);
-        setWizard(true);
+        openCalibration('camera');
         break;
       default:
     }
@@ -617,13 +626,11 @@ export default function App() {
       } else if (e.code === 'KeyH' && !inXR && settings.camera) {
         // H: Calibrate Head Tracking
         e.preventDefault();
-        setOpen(false);
-        setHeadWizard(true);
+        openCalibration('head');
       } else if (e.code === 'KeyC' && !inXR && settings.camera) {
-        // C: Calibrate Face Aiming
+        // C: Calibrate Head Aiming
         e.preventDefault();
-        setOpen(false);
-        setWizard(true);
+        openCalibration('aim');
       } else if (e.code === 'KeyP' && cardNav.tertiary && !open) {
         e.preventDefault();
         cardNav.tertiary();
@@ -679,13 +686,14 @@ export default function App() {
           headMode={settings.headMode}
           onSetting={set}
           previous={calibration}
-          onCancel={() => setWizard(false)}
+          onCancel={() => setCalTask(null)}
+          open={calOpen}
+          onOpen={onCalSection}
           onDone={(model) => {
             const next = { ...calibrations, [settings.camera]: model };
             setCalibrations(next);
             localStorage.setItem(CALIBRATION_KEY, JSON.stringify(next));
             if (settings.eyeMode === 'off') set({ eyeMode: 'steer' });
-            setWizard(false);
           }}
         />
       )}
@@ -698,7 +706,9 @@ export default function App() {
           mode={settings.headMode}
           onSetting={set}
           previous={headCalHome}
-          onCancel={() => setHeadWizard(false)}
+          onCancel={() => setCalTask(null)}
+          open={calOpen}
+          onOpen={onCalSection}
           onSave={(cal) => {
             saveHeadCalibration(settings.camera, cal);
             setHeadCal(cal);
@@ -707,11 +717,10 @@ export default function App() {
             saveHeadCalibration(settings.camera, cal);
             setHeadCal(cal);
             if (settings.headMode === 'off') set({ headMode: 'move' });
-            setHeadWizard(false);
           }}
         />
       )}
-      {!anyWizard && trackerStatus === 'error' && trackerOn && <p className="toast">{eyeOn ? 'Face Aiming' : 'Head Tracking'}: {tracker.error}</p>}
+      {!anyWizard && trackerStatus === 'error' && trackerOn && <p className="toast">{eyeOn ? 'Head Aiming' : 'Head Tracking'}: {tracker.error}</p>}
       {cameraProblem && open && <p className="toast">Camera: {cameraProblem}</p>}
       {xrProblem && open && <p className="toast">XR: {xrProblem}</p>}
     </div>

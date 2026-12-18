@@ -1,4 +1,4 @@
-// Whether the head is where Face Aiming can track it well: the setup before calibrating and the warning
+// Whether the head is where Head Aiming can track it well: the setup before calibrating and the warning
 // while the dots run. The player sits as they'll play; only the tracker's limits ask them to move:
 // too near or too far, or the eyes near the picture's edge. (The calibration follows the head, so
 // no particular place is needed; the last calibration's place is shown only as a reminder.)

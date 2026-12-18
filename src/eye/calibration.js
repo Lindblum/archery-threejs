@@ -1,4 +1,4 @@
-// Face Aiming's calibration: from samples of the tracker's features taken while the player pointed
+// Head Aiming's calibration: from samples of the tracker's features taken while the player pointed
 // their face at known points on the screen, a mapping from the head's pose to where on the screen it
 // points. Points are shares of the view (0..1), so a mapping holds at any window size, though it's
 // best used in the window it was made in.

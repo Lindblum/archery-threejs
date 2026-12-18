@@ -1,11 +1,11 @@
-// Controls → Calibrate Face Aiming: the whole window, a red dot travelling round it. The player
+// Controls → Calibrate Head Aiming: the whole window, a red dot travelling round it. The player
 // follows it with their eyes; at each stop the tracker's features are sampled while the dot
 // shrinks, and it turns green when it has enough (a stop where the eyes can't be seen is tried
 // again). Then the mapping is made (calibration.js) and shown: each point, where the mapping
 // guesses it. Use it, redo it, or cancel. Before and after the dots, a live dot shows where you look,
 // over everything, the card included: by the new mapping, else this camera's saved one, else a guess.
 // Beside the steps, the camera's picture and the 3D awareness map (awarenessMap.js): the display,
-// the camera, the head, the eyes and their sight lines as Face Aiming sees them. The display's size and the
+// the camera, the head, the eyes and their sight lines as Head Aiming sees them. The display's size and the
 // camera's place on it are set by the fields beneath, or on the map: drag the camera, or an edge.
 // Beneath those, Turn Multiplier and Path Smoothing (the same settings as Options → Controls): Smoothing
 // shows at once in the live blue dot.
@@ -22,6 +22,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CALIBRATION_POINTS, GazeFilter, fitCalibration, predictGaze, usableCalibration } from './calibration.js';
 import { playTick, playScore } from '../sound.js';
+import { CalPanel, CameraSettings, Section, sharedMapView } from './CameraPanel.jsx';
 import { FACE_AT, FIT_AT, drawHeadModel, headShape } from './headModel.js';
 import { defaultMapView, headEnvelope, dragBrowser, dragDisplay, drawAwarenessMap, edgeCursor, mapHit, mapProjection, zoomMapView } from './awarenessMap.js';
 import {
@@ -76,12 +77,12 @@ function fakeFrame() {
 }
 
 /** `smoothing` and `turnSpeed`: Path Smoothing and Turn Multiplier, `onSetting({ eyeSmoothing | eyeSensitivity })` setting them. */
-export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAME_FOV.default, headMode, onSetting, previous, onDone, onCancel }) {
+export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAME_FOV.default, headMode, onSetting, previous, onDone, onCancel, open, onOpen }) {
   const canvas = useRef(null);
   const gazeCanvas = useRef(null); // (the live gaze, over the card)
   const preview = useRef(null);
   const map = useRef(null);
-  const mapView = useRef(defaultMapView());
+  const mapView = sharedMapView; // (one view for the panel, kept as its sections swap the map)
   const [phase, setPhase] = useState('intro'); // 'intro' | 'points' | 'result'
   const [face, setFace] = useState(false);
   // the head against where it should be: { ready (in place a moment), text (which way to move) }
@@ -105,6 +106,8 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
     if (!result) return;
     playTick();
     onDone(result);
+    setResult(null);
+    setPhase('intro'); // (the panel stays open: on to another section, or Back)
   };
   const cancel = () => {
     playTick();
@@ -118,7 +121,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
     playTick();
     seatRef.current = { camera: tracker.deviceId, seat };
   };
-  actions.current = { start, use, cancel, setSeat, phase, face, result, ready: place.ready };
+  actions.current = { start, use, cancel, setSeat, phase, face, result, ready: place.ready, mine: open === 'aim' };
   const previousRef = useRef(previous);
   previousRef.current = previous;
   // the display: its size and the camera's place on it (display.js), kept as it changes
@@ -215,7 +218,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
       if (e.repeat) return;
       if (e.code === 'Escape' || e.code === 'Backspace') a.cancel();
       else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') {
-        if (a.phase === 'intro' && a.ready) a.start();
+        if (a.phase === 'intro' && a.ready && a.mine) a.start();
         else if (a.phase === 'result') a.use();
       } else if (e.code === 'KeyR' && a.phase === 'result') a.start();
     };
@@ -239,7 +242,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
       was = pad.now;
       if (pad.edges.b) a.cancel();
       if (pad.edges.a) {
-        if (a.phase === 'intro' && a.ready) a.start();
+        if (a.phase === 'intro' && a.ready && a.mine) a.start();
         else if (a.phase === 'result') a.use();
       }
       if (pad.edges.x && a.phase === 'result') a.start();
@@ -274,7 +277,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
       const text = !check
         ? null
         : a.phase === 'points'
-          ? check.ok ? null : `${movesText(check)}: Face Aiming can't track you well there`
+          ? check.ok ? null : `${movesText(check)}: Head Aiming can't track you well there`
           : movesText(check) ?? (zone ? `Ready (${zone.toLowerCase()} for your last calibration)` : from);
       // (how far the face is, as the tracker makes it, for Camera Field of View's label)
       const distance = latest?.face ? Math.round(-headPlace(latest.features)[2]) : null;
@@ -396,14 +399,10 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
 
   const quality = result ? (result.error < GOOD ? 'Good' : result.error < FAIR ? 'Usable' : 'Poor') : null;
   return (
-    <div className="eye-wizard">
+    <div className={`eye-wizard${phase === 'points' ? ' points' : ''}`}>
       <canvas ref={canvas} className="eye-wizard-canvas" />
       {phase !== 'points' && (
-        <div className="eye-wizard-card card">
-          <h1>
-            <Icon name="calibrate" />
-            {phase === 'result' ? `Face Aiming: ${quality}` : 'Calibrate Face Aiming'}
-          </h1>
+        <CalPanel onClose={cancel}>
           <div className="eye-views">
           <Pane id="camera" keepAspect>
           <canvas
@@ -431,80 +430,6 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
           />
           </Pane>
           </div>
-          <div className="eye-display">
-            <div className="eye-row">
-            <NumberField icon="calWidth" label="Display Width" spec={DISPLAY_WIDTH} value={display.width} onChange={(width) => setDisplay({ ...display, width })} />
-            <NumberField icon="calHeight" label="Display Height" spec={DISPLAY_HEIGHT} value={display.height} onChange={(height) => setDisplay(fitAspect({ ...display, height }, 'height'))} />
-            <button className="menu-btn" disabled={!face} onClick={setSeat} title="Set where you sit now as your head position: a dashed outline of your head on the camera's picture (or R3, or a right click on the picture)">
-              <Icon name="calSeat" />
-              Set Head Position
-            </button>
-            </div>
-            <div className="eye-row">
-            <NumberField icon="calWidth" label="Camera Across" spec={CAMERA_X} value={display.cameraX} onChange={(cameraX) => setDisplay({ ...display, cameraX })} title="How far the camera sits right of the display's middle, as you face it (left: negative)" />
-            <NumberField icon="calHeight" label="Camera Elevation" spec={CAMERA_Y} value={display.cameraY} onChange={(cameraY) => setDisplay({ ...display, cameraY })} title="How far the camera sits above the display's top edge (below: negative)" />
-            <NumberField icon="calDepth" label="Camera Depth" spec={CAMERA_Z} value={display.cameraZ} onChange={(cameraZ) => setDisplay({ ...display, cameraZ })} title="How far the camera sits forward of the display's face, toward you (behind it: negative)" />
-            </div>
-            <div className="eye-row">
-              <SliderField
-                icon="calTilt"
-              label={`Camera Tilt: ${cameraTiltLabel(display.tilt)}`}
-                spec={CAMERA_TILT}
-                value={display.tilt}
-                onChange={(tilt) => setDisplay({ ...display, tilt })}
-                title="How far the camera's aimed up (or down) against the display's facing"
-              />
-              <SliderField
-                icon="calPan"
-              label={`Camera Pan: ${cameraPanLabel(display.pan)}`}
-                spec={CAMERA_PAN}
-                value={display.pan}
-                onChange={(pan) => setDisplay({ ...display, pan })}
-                title="How far the camera's turned toward your right (or left) against the display's facing, as you face it"
-              />
-            </div>
-            <div className="eye-row">
-            <SliderField
-              icon="calCamera"
-              label={`Camera FoV: ${display.fov}°${place.distance ? ` (You: ${place.distance} cm)` : ''}`}
-              spec={CAMERA_FOV}
-              value={display.fov}
-              onChange={(fov) => setDisplay({ ...display, fov })}
-              title="Your camera's field of view, corner to corner (its specifications give it; 78° is usual). Set it until the distance shown matches your face's real distance from the camera: Face Aiming's sense of depth hangs on it"
-            />
-            <SliderField
-              icon="calEye"
-              label={`Game FoV: ${gameFov}°`}
-              spec={GAME_FOV}
-              value={gameFov}
-              disabled={headMode === 'window'}
-              onChange={(v) => onSetting({ gameFov: v })}
-              title={
-                headMode === 'window'
-                  ? "Head Tracking's Window takes the game camera's view from your display: its size, the browser's part of it, and your distance"
-                  : "The game camera's view, top to bottom (Display → Field of View): wider sees more, smaller. Drawing the bow narrows it"
-              }
-            />
-            </div>
-            <div className="eye-row">
-            <SliderField
-              icon="calSpeed"
-              label={`Turn Multiplier: ${Math.round(turnSpeed * 100)}%`}
-              spec={EYE_SENSITIVITY}
-              value={turnSpeed}
-              onChange={(eyeSensitivity) => onSetting({ eyeSensitivity })}
-              title="How fast the view turns toward where your face points (more: quicker)"
-            />
-            <SliderField
-              icon="calSmooth"
-              label={`Path Smoothing: ${Math.round(smoothing * 100)}%`}
-              spec={EYE_SMOOTHING}
-              value={smoothing}
-              onChange={(eyeSmoothing) => onSetting({ eyeSmoothing })}
-              title="How steadily the blue dot (where your face points) follows it: more, steadier but slower to catch up; less, quicker but jittery"
-            />
-            </div>
-          </div>
           <p className={`eye-face${phase === 'intro' && face ? (place.ready ? ' ok' : ' move') : face ? ' ok' : ''}`}>
             {tracker.status === 'on'
               ? !face
@@ -516,48 +441,76 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
                 ? tracker.error
                 : 'Starting the camera…'}
           </p>
-          {phase === 'intro' ? (
-            <>
-              <p className="note">
-                Sit as you'll play, face lit, until the ring on the camera's picture turns green. Set Head Position (R3, or right-click the picture) marks
-                your place. Then turn your face to point at the centre of each red dot till it turns green, as if your nose were the pointer; where your eyes look doesn't matter. {CALIBRATION_POINTS.length} dots,
-                about 10 s, at the window size you'll play at (full screen is best).
-              </p>
-              <p className="note">The blue dot is where Face Aiming thinks your face points{previous ? '' : ' (a hollow ring: a rough guess, before any calibration)'}.</p>
-            </>
-          ) : (
-            <p className="note">
-              It misses by about <b>{Math.round(result.error * result.width)} px</b> ({(result.error * 100).toFixed(1)}% of the width): under 5% is good, under
-              9% usable. White crosses are the dots, blue rings its guesses, the blue dot where your face points now.
-            </p>
-          )}
+          <div className="cal-sections">
+            <Section id="camera" open={open} onOpen={onOpen} icon="camera" label="Camera Settings" title="The display, the camera's place and turn on it, and the fields of view: shared by every camera feature">
+              <CameraSettings display={display} setDisplay={setDisplay} canSetHead={face} onSetHead={setSeat} distance={place.distance} gameFov={gameFov} headMode={headMode} onSetting={onSetting} />
+            </Section>
+            <Section id="head" open={open} onOpen={onOpen} icon="headOn" label="Head Tracking" title="The in-game camera follows your head: its mode, settings and calibration" />
+            <Section id="aim" open={open} onOpen={onOpen} icon="eyeOn" label="Head Aiming" value={phase === 'result' ? quality : previous ? 'Calibrated' : 'Not Yet'} title="The view turns toward where your face points: its settings and calibration">
+              <div className="eye-display">
+                <div className="eye-row">
+                  <SliderField
+                    icon="calSpeed"
+                    label={`Turn Multiplier: ${Math.round(turnSpeed * 100)}%`}
+                    spec={EYE_SENSITIVITY}
+                    value={turnSpeed}
+                    onChange={(eyeSensitivity) => onSetting({ eyeSensitivity })}
+                    title="How fast the view turns toward where your face points (more: quicker)"
+                  />
+                  <SliderField
+                    icon="calSmooth"
+                    label={`Path Smoothing: ${Math.round(smoothing * 100)}%`}
+                    spec={EYE_SMOOTHING}
+                    value={smoothing}
+                    onChange={(eyeSmoothing) => onSetting({ eyeSmoothing })}
+                    title="How steadily the blue dot (where your face points) follows it: more, steadier but slower to catch up; less, quicker but jittery"
+                  />
+                </div>
+              </div>
+              {phase === 'intro' ? (
+                <>
+                  <p className="note">
+                    Head Aiming works uncalibrated, from Camera Settings; calibrating makes it more exact. Sit as you'll play until the ring on the
+                    camera's picture turns green, press Start, then point your face (not your eyes) at the centre of each red dot till it turns green.{' '}
+                    {CALIBRATION_POINTS.length} dots, about 10 s, at the window size you'll play at.
+                  </p>
+                  <p className="note">The blue dot is where Head Aiming thinks your face points{previous ? '' : ' (a hollow ring: uncalibrated)'}.</p>
+                </>
+              ) : (
+                <p className="note">
+                  It misses by about <b>{Math.round(result.error * result.width)} px</b> ({(result.error * 100).toFixed(1)}% of the width): under 5% is good,
+                  under 9% usable. White crosses are the dots, blue rings its guesses, the blue dot where your face points now.
+                </p>
+              )}
+              <div className="card-buttons">
+                {phase === 'intro' ? (
+                  <button className={`menu-btn${place.ready ? ' primary' : ''}`} disabled={!face} onClick={start} title={place.ready ? undefined : "Head Aiming can't track you well where you are: the calibration may be less exact"}>
+                    <Icon name="calStart" />
+                    Calibrate Head Aiming
+                  </button>
+                ) : (
+                  <>
+                    <button className="menu-btn primary" onClick={use}>
+                      <Icon name="calApply" />
+                      Apply
+                    </button>
+                    <button className="menu-btn" onClick={start}>
+                      <Icon name="calRedo" />
+                      Redo
+                    </button>
+                  </>
+                )}
+              </div>
+            </Section>
+          </div>
           {message && <p className="note error">{message}</p>}
           <div className="card-buttons">
-            {phase === 'intro' ? (
-              <>
-              <button className={`menu-btn${place.ready ? ' primary' : ''}`} disabled={!face} onClick={start} title={place.ready ? undefined : "Face Aiming can't track you well where you are: the calibration may be less exact"}>
-                <Icon name="calStart" />
-                Start
-              </button>
-              </>
-            ) : (
-              <>
-                <button className="menu-btn primary" onClick={use}>
-                  <Icon name="calApply" />
-                  Apply
-                </button>
-                <button className="menu-btn" onClick={start}>
-                  <Icon name="calRedo" />
-                  Redo
-                </button>
-              </>
-            )}
             <button className="menu-btn" onClick={cancel}>
               <Icon name="calCancel" />
               Back
             </button>
           </div>
-        </div>
+        </CalPanel>
       )}
       {phase === 'points' && (message || place.text) && <p className="eye-wizard-message">{message || place.text}</p>}
       <canvas ref={gazeCanvas} className="eye-wizard-canvas eye-wizard-gaze" />

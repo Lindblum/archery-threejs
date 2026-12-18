@@ -9,7 +9,7 @@
 // tire). Let go (R2, or the left button) and it's loosed; the next arrow's nocked in half a second.
 //
 // Aiming: the mouse and the right stick turn the view; Controls → Gyro Aiming adds the controller's
-// own turning; Face Aiming, like a gyro, turns the view toward where you look. The arrow always flies
+// own turning; Head Aiming, like a gyro, turns the view toward where you look. The arrow always flies
 // where the bow points: the middle of the view. Head Tracking (eye/head.js): the camera follows the
 // head (from its home; R3 / the right button sets it), the bow staying where the hands hold it. Move:
 // just that. Window: the view's frustum skewed too, so the screen's edges stay put (a real window).
@@ -618,7 +618,7 @@ export class Game {
   }
 
   /**
-   * Where the eyes look now (Face Aiming on), in the view's device coordinates, less `eyeCenter`.
+   * Where the eyes look now (Head Aiming on), in the view's device coordinates, less `eyeCenter`.
    * `recenter`: where they look now becomes the middle (the view stops turning toward it).
    */
   updateGaze(recenter = false) {
@@ -650,7 +650,7 @@ export class Game {
     cam.updateMatrixWorld();
     this.holder.position.copy(base);
     const window = this.settings.headMode === 'window';
-    // Window: the view your display fills from home (its real size, Calibrate Face Aiming's or Head
+    // Window: the view your display fills from home (its real size, Calibrate Head Aiming's or Head
     // Tracking's), narrowed with the game's zoom as the bow's drawn; Move, the game's own
     let tanY = Math.tan((cam.fov * DEG) / 2) / cam.zoom;
     // (head.d: home to the camera; the display sits Camera Depth behind it)
@@ -678,7 +678,7 @@ export class Game {
     return this.settings.gameFov || FOV;
   }
 
-  /** R3 or the right button (not drawing): Gyro Aiming's view levelled (its tilt drifts); Face Aiming's middle set by updateGaze. */
+  /** R3 or the right button (not drawing): Gyro Aiming's view levelled (its tilt drifts); Head Aiming's middle set by updateGaze. */
   recenter() {
     if (this.settings.gyroMode !== 'off') this.player.pitch = 0;
   }
@@ -693,7 +693,7 @@ export class Game {
       p.yaw += gyro.yaw * this.settings.gyroSensitivity * DEG;
       p.pitch += gyro.pitch * this.settings.gyroSensitivity * DEG;
     }
-    // Face Aiming → Steer: as a gyro would, the view turns toward where you look, at a rate in step
+    // Head Aiming → Steer: as a gyro would, the view turns toward where you look, at a rate in step
     // with how far off the middle that is. Keep looking at a target and it comes to the middle,
     // slowing as it nears (the gaze nears the middle with it). Past a small still patch, so the
     // reticle can be held; quicker with the bow up, and with Turn Multiplier. While Drawn: only then.
@@ -1195,7 +1195,7 @@ export class Game {
         }
         g.globalAlpha = 1;
       }
-      // where the eyes look (Face Aiming on): a blue ring
+      // where the eyes look (Head Aiming on): a blue ring
       if (this.gaze && this.active) {
         const s = toScreen(this.gaze);
         g.strokeStyle = 'rgba(90, 160, 255, 0.75)';

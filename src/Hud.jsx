@@ -381,7 +381,7 @@ const HUD_MIN_WIDTH = 200;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const HUD_MIN_HEIGHT = 120;
 
-function ResizeHandle({ stretch = 1, onResize }) {
+export function ResizeHandle({ stretch = 1, onResize }) {
   const onPointerDown = (e) => {
     if (e.button !== 0) return;
     e.preventDefault();

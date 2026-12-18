@@ -1,9 +1,9 @@
-// Calibrate Head Tracking's 3D map (HeadWizard.jsx), drawn as Face Aiming's is (awarenessMap.js shares
+// Calibrate Head Tracking's 3D map (HeadWizard.jsx), drawn as Head Aiming's is (awarenessMap.js shares
 // its projection and the head's shape). In the camera's space (cm; the camera at the origin looking
 // along -z, y up, x to the player's left):
-//   - the display and the camera, as Calibrate Face Aiming describes them (display.js);
+//   - the display and the camera, as Calibrate Head Aiming describes them (display.js);
 //   - home: a dotted oval where the head rests; the head's range, green and dotted in the webcam's
-//     view (as Face Aiming's map), from home less the lean in to home plus the lean out (the reach
+//     view (as Head Aiming's map), from home less the lean in to home plus the lean out (the reach
 //     calibrated, else the usual), within the tracker's limits;
 //   - the head: three rings turned by its pose, its eyes, a line from home to it, its offset in words;
 //   - during a lean, an arrow from home the way to lean (by the tracker's usual axes);
@@ -123,7 +123,7 @@ export function drawHeadMap(canvas, { place, open, mouth, parts, lost = false, o
   const dz = display.cameraZ ?? 0; // (the display's plane: the camera this far forward of it)
   const corners = [[e.l, e.t, dz], [e.r, e.t, dz], [e.r, e.b, dz], [e.l, e.b, dz]].map(D);
   line(corners, 'rgba(232, 236, 242, 0.85)', 2, true);
-  // (the edge the pointer's on lit, as Face Aiming's map: top, right, bottom, left)
+  // (the edge the pointer's on lit, as Head Aiming's map: top, right, bottom, left)
   const SEG = { t: [0, 1], r: [1, 2], b: [2, 3], l: [3, 0] };
   for (const k of hover?.edges ?? []) line(SEG[k].map((i) => corners[i]), '#5aa0ff', 4);
   label(corners[0], `Display: ${display.width} × ${display.height} cm (top left)`);

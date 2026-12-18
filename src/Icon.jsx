@@ -230,7 +230,7 @@ const ICONS = {
   play: recolour(play),
   headOn: head,
   headOff: struck(head),
-  eyeOn: recolour(face), // (Face Aiming)
+  eyeOn: recolour(face), // (Head Aiming)
   eyeOff: struck(recolour(face)),
   camera: recolour(camera),
   gamepad: controls,
