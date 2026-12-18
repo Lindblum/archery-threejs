@@ -1,26 +1,18 @@
-// Eye Aiming's calibration: from samples of the tracker's features taken while the player looked at
-// known points on the screen, a mapping from the features to where on the screen they look. Points
-// are shares of the view (0..1), so a mapping holds at any window size, though it's best used in the
-// window it was made in.
+// Face Aiming's calibration: from samples of the tracker's features taken while the player pointed
+// their face at known points on the screen, a mapping from the head's pose to where on the screen it
+// points. Points are shares of the view (0..1), so a mapping holds at any window size, though it's
+// best used in the window it was made in.
 //
-// The gaze is worked out as eye angle plus head angle, so a head that moves or turns after
-// calibration is followed rather than mistaken for the eyes moving:
-//   1. The eyes: the iris's place across the eye and up / down (shares of the eye's width), from
-//      where it sat on average during calibration, made an angle: the iris rides on a ball about
-//      0.4 eye-widths in radius, so the sine of the angle is the offset × a gain (about 2.5).
-//   2. That direction within the head, turned by the head's rotation (MediaPipe's pose).
-//   3. A ray from the head's place along it, to where it meets the plane the camera sits in (z = 0):
-//      a point in cm.
-//   4. That point onto the screen: a plain affine fit (it takes in the screen's size, where the
-//      camera is on it, and which way round the picture is).
-// The eye's gain is chosen too, from a range, whichever guesses the points best (left out in turn);
-// it matters only as far as the head moved while calibrating, and otherwise stays near the usual.
+// The aim is the way the head faces (the eyes are left out: where they look wanders, and the
+// webcam sees them too poorly to follow), so a head that moves as well as turns is still followed:
+//   1. The head's forward (MediaPipe's pose: its z axis), a ray from the head's place.
+//   2. Where that ray meets the plane the camera sits in (z = 0): a point in cm.
+//   3. That point onto the screen: a plain affine fit (it takes in the screen's size, where the
+//      camera is on it, which way round the picture is, and how far you turn your head to cross it).
 
 import { headZone } from './position.js';
 
-export const MODEL_VERSION = 2;
-const GAINS = [1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 4];
-const USUAL_GAIN = 2.5;
+export const MODEL_VERSION = 3; // (3: the head's facing alone; 2 and before followed the eyes)
 
 /** The calibration's points, as shares of the view: a 3 × 3 grid near the edges, and four between. */
 // the dots (shares of the window): the middle, then the corners, near the window's own, round it
@@ -48,21 +40,13 @@ function solve(A, b) {
 }
 
 /**
- * The gaze as a ray, by the eyes' `center` and `gain` ([across, up]): { origin (the head's place,
- * cm), dir (unit), rotation (the head's 3 × 3, its axes as columns), eyeAngles: [a, b] }.
+ * The aim as a ray, the way the head faces: { origin (the head's place, cm), dir (unit), rotation
+ * (the head's 3 × 3, its axes as columns) }. (`center` and `gain` are left from the eyes' model.)
  */
 export function gazeRay(features, center, gain) {
-  const [ex, ey, r0, r1, r2, r3, r4, r5, r6, r7, r8, tx, ty, tz] = features;
-  const clampSin = (v) => Math.max(-0.95, Math.min(0.95, v));
-  const a = Math.asin(clampSin(gain[0] * (ex - center[0]))); // (toward the picture's right: the camera's +x)
-  const b = Math.asin(clampSin(gain[1] * (ey - center[1]))); // (down in the picture: the camera's -y)
-  // within the head: its forward is +z (toward the camera, when it faces it)
-  const lx = Math.sin(a) * Math.cos(b);
-  const ly = -Math.sin(b);
-  const lz = Math.cos(a) * Math.cos(b);
-  // turned by the head (the rotation's columns are its x, y and z axes)
-  const dir = [r0 * lx + r3 * ly + r6 * lz, r1 * lx + r4 * ly + r7 * lz, r2 * lx + r5 * ly + r8 * lz];
-  return { origin: [tx, ty, tz], dir, rotation: [r0, r1, r2, r3, r4, r5, r6, r7, r8], eyeAngles: [a, b] };
+  const [, , r0, r1, r2, r3, r4, r5, r6, r7, r8, tx, ty, tz] = features;
+  // the head's forward: its z axis (the rotation's third column), toward the camera when it faces it
+  return { origin: [tx, ty, tz], dir: [r6, r7, r8], rotation: [r0, r1, r2, r3, r4, r5, r6, r7, r8] };
 }
 
 /** Where the gaze meets the camera's plane (cm), by the eyes' `center` and `gain`; null if it doesn't. */
@@ -101,32 +85,25 @@ export const onScreen = (fit, p) => ({ x: fit.bx[0] + fit.bx[1] * p.x + fit.bx[2
 export function fitCalibration(samples, aspect = 16 / 9) {
   const center = [0, 1].map((i) => samples.reduce((sum, s) => sum + s.f[i], 0) / samples.length);
   const keys = [...new Set(samples.map((s) => `${s.x},${s.y}`))];
-  let best = null;
-  for (const gx of GAINS)
-    for (const gy of GAINS) {
-      const gain = [gx, gy];
-      const rows = samples.map((s) => ({ p: planePoint(s.f, center, gain), x: s.x, y: s.y, key: `${s.x},${s.y}` })).filter((r) => r.p);
-      if (rows.length < samples.length * 0.8) continue;
-      const perPoint = [];
-      for (const key of keys) {
-        const own = rows.filter((r) => r.key === key);
-        if (!own.length) continue;
-        const without = fitAffine(rows.filter((r) => r.key !== key));
-        let sx = 0;
-        let sy = 0;
-        for (const r of own) {
-          const g = onScreen(without, r.p);
-          sx += g.x / own.length;
-          sy += g.y / own.length;
-        }
-        perPoint.push({ x: own[0].x, y: own[0].y, gx: sx, gy: sy });
-      }
-      const error = perPoint.reduce((sum, p) => sum + Math.hypot(p.gx - p.x, (p.gy - p.y) / aspect), 0) / perPoint.length;
-      // (held a little toward the usual gain: with the head still, every gain does about as well)
-      const score = error + 0.002 * (Math.abs(gx - USUAL_GAIN) + Math.abs(gy - USUAL_GAIN));
-      if (!best || score < best.score) best = { score, error, perPoint, gain, fit: fitAffine(rows) };
+  const gain = [1, 1]; // (unused now: kept for the model's shape)
+  const rows = samples.map((s) => ({ p: planePoint(s.f, center, gain), x: s.x, y: s.y, key: `${s.x},${s.y}` })).filter((r) => r.p);
+  if (rows.length < samples.length * 0.8) throw new Error('The face was never seen turned toward the screen');
+  const perPoint = [];
+  for (const key of keys) {
+    const own = rows.filter((r) => r.key === key);
+    if (!own.length) continue;
+    const without = fitAffine(rows.filter((r) => r.key !== key));
+    let sx = 0;
+    let sy = 0;
+    for (const r of own) {
+      const g = onScreen(without, r.p);
+      sx += g.x / own.length;
+      sy += g.y / own.length;
     }
-  if (!best) throw new Error('The eyes were never seen looking toward the screen');
+    perPoint.push({ x: own[0].x, y: own[0].y, gx: sx, gy: sy });
+  }
+  const error = perPoint.reduce((sum, p) => sum + Math.hypot(p.gx - p.x, (p.gy - p.y) / aspect), 0) / perPoint.length;
+  const best = { error, perPoint, gain, fit: fitAffine(rows) };
   // (and where the head was meanwhile: the place to come back to, and the zone it's good in)
   return { version: MODEL_VERSION, center, gain: best.gain, bx: best.fit.bx, by: best.fit.by, error: best.error, perPoint: best.perPoint, head: headZone(samples) };
 }
@@ -155,7 +132,7 @@ export const usableCalibration = (model) => model?.version === MODEL_VERSION;
  * The gaze steadied, in two stages. A median of the last few frames (more with more smoothing)
  * throws out single bad frames, such as those as the lids close and open. Then the one-euro filter
  * (Casiez et al.): steady when the gaze rests, quick when it jumps. `smoothing` (0..0.95, Controls →
- * Eye Smoothing) lowers its resting cut-off and how much speed loosens it (the eyes' own jitter reads
+ * Path Smoothing) lowers its resting cut-off and how much speed loosens it (the eyes' own jitter reads
  * as speed, so a fixed amount let it through however high Smoothing was). Frames just after a blink
  * are skipped (`blinked`), and a frame already filtered isn't filtered again.
  */

@@ -10,6 +10,7 @@ import volumeMute from 'lineicons/assets/svgs/regular/volume-mute.svg?raw';
 import trash from 'lineicons/assets/svgs/regular/trash-3.svg?raw';
 import layers from 'lineicons/assets/svgs/regular/layers-1.svg?raw';
 import eye from 'lineicons/assets/svgs/regular/eye.svg?raw';
+import face from 'lineicons/assets/svgs/regular/user-4.svg?raw';
 import camera from 'lineicons/assets/svgs/regular/camera-1.svg?raw';
 import trophy from 'lineicons/assets/svgs/regular/trophy-1.svg?raw';
 import play from 'lineicons/assets/svgs/regular/play.svg?raw';
@@ -229,8 +230,8 @@ const ICONS = {
   play: recolour(play),
   headOn: head,
   headOff: struck(head),
-  eyeOn: recolour(eye),
-  eyeOff: struck(recolour(eye)),
+  eyeOn: recolour(face), // (Face Aiming)
+  eyeOff: struck(recolour(face)),
   camera: recolour(camera),
   gamepad: controls,
   delete: recolour(trash),

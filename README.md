@@ -2,7 +2,7 @@
 
 Archery in the browser ([three.js](https://threejs.org), React, Vite). Practise on the open range, or pick
 one of five timed courses (Options → Game → Course); each keeps its top scores on this device, the best shown at the foot of Options. Also a
-test bed for gyro aim, webcam eye aiming and head tracking (MediaPipe's
+test bed for gyro aim, webcam face aiming and head tracking (MediaPipe's
 [face landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker)). The menu is shared
 with the other three.js projects (`../threejs-ui/README.md`).
 
@@ -23,7 +23,7 @@ npm run preview    # http://localhost:5278
 | Aim | Mouse (click the view first) | Drag; two fingers to turn without drawing | Right stick |
 | Draw, pull, loose | Hold left button, let go | Hold, lift | Hold L2, hold R2, let go of R2 |
 | Let the bow down | Right button | Add a second finger | Let go of L2 |
-| Recentre gyro / eyes / head | Right button (bow down) | — | R3 |
+| Recentre gyro / face / head | Right button (bow down) | — | R3 |
 | Options | Enter / Esc | The gear | Start |
 
 Full draw takes about a second (arrows leave at 82 m/s); held past 3.5 s the aim wanders. Accessibility has
@@ -34,7 +34,7 @@ Full draw takes about a second (arrows leave at 82 m/s); held past 3.5 s the aim
 Options → Display → View Mode → **XR: HMD Stereo** (or the headset button). The bow is in your left hand
 (**Handedness** swaps them); hold the right trigger or grip at the string to nock and draw (about 55 cm is
 full draw), let go to loose. The left stick walks (**XR Movement: Teleport** throws an arc instead), the right
-turns (**XR Turning**: Smooth or Snap). B / Y opens Options; a grip carries a panel. Gyro, eye and head
+turns (**XR Turning**: Smooth or Snap). B / Y opens Options; a grip carries a panel. Gyro, face and head
 settings are disabled in XR.
 
 ## Courses and scoring
@@ -55,12 +55,12 @@ Results and top scores record the aim assists used.
 
 - **Gyro Aiming** (Off / While Drawn / Always): read over WebHID (Chrome-based browsers): DualShock 4,
   DualSense, Switch Pro, Joy-Cons. Rest bias is removed automatically.
-- **Camera**: the webcam for the two below. **Calibrate Eye Aiming** (C) and **Calibrate Head Tracking** (H)
+- **Camera**: the webcam for the two below. **Calibrate Face Aiming** (C) and **Calibrate Head Tracking** (H)
   show its picture and a 3D map of the display (size, camera place and angle, the browser on it), and hold
   the finer settings. **Set Head Position** (R3) is the home both share.
-- **Eye Aiming (Experimental)**: the view turns toward where you look; the arrow still flies where the bow
-  points. A 5-dot calibration fits eye angle plus head pose.
-- **Head Tracking**: **Move** (the game camera follows your head, × Head Parallax) or **Window** (the
+- **Face Aiming**: the view turns toward where your face points; the arrow still flies where the bow
+  points. A 5-dot calibration fits the head's facing (the eyes are ignored).
+- **Head Tracking**: **Move** (the game camera follows your head, × Motion Multiplier) or **Window** (the
   browser acts as a window into the world, Window Depth placing it).
 
 ## Files

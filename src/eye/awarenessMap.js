@@ -1,4 +1,4 @@
-// The calibration's 3D awareness map: a wireframe of what Eye Aiming believes about the room, drawn
+// The calibration's 3D awareness map: a wireframe of what Face Aiming believes about the room, drawn
 // on a 2D canvas. In the camera's own space (cm; the camera at the origin looking along -z, y up, x to
 // the player's left, as MediaPipe's pose is given):
 //   - the display: the rectangle the player describes (display.js), on the camera's plane (z = 0),
@@ -6,8 +6,9 @@
 //   - the camera: a small box, and its view as a frustum; dragged, it moves on the display;
 //   - the head: an oval (three rings) at its place, turned by its pose; and, once calibrated, the
 //     zone it was in while calibrating, a dashed box (the head drawn amber when well out of it);
-//   - the eyes: an oval each (as the camera's picture draws them), the pupil where the gaze points, and a sight line from each to where
-//     Eye Aiming aims, at its place in the browser's rectangle (before any aim, the raw gaze on the display's plane), marked.
+//   - the eyes: an oval each (as the camera's picture draws them); the nose, a cone the way the face points, and a sight line
+//     from its tip to where Face Aiming aims, at its place in the browser's rectangle (before any aim, where the face's ray
+//     meets the display's plane), marked.
 // The view stays put however the head moves: it looks at a fixed point (`target`, moved only by
 // panning), turned by a right drag or the right stick, panned by a left drag, zoomed by the wheel.
 
@@ -15,47 +16,10 @@ import { gazeRay } from './calibration.js';
 import { cameraTurn, displayEdges, displayModel, displayPlane, fitAspect, fovTangents, screenAspect } from './display.js';
 import { headCheck, headPlace, headRange, zoneCheck } from './position.js';
 import { browserLabel, offsetText, setBrowserPlace, viewOffset, viewportRect } from './head.js';
+import { HEAD, drawHeadModel, noseTip } from './headModel.js';
 
-// where the eyes sit in the head (cm, the head's own axes: x across, y up, z forward), and their size
-export const EYE_AT = [[-3.2, 3.2, 4], [3.2, 3.2, 4]];
-export const EYE_R = 1.2; // (half the eye's width)
-export const EYE_RY = EYE_R * 0.4; // (half its height: an open eye's oval, as the camera's picture draws it)
-export const EYE_COLOUR = '#4fd8a8'; // (the camera picture's eye ovals and pupils)
-export const HEAD = [8, 11.5, 10]; // (the whole head's half-sizes, about its middle; the camera's picture draws it too)
+export { EYE_AT, EYE_COLOUR, EYE_R, EYE_RY, HEAD, NOSE, headEnvelope } from './headModel.js';
 
-/** The convex hull of 2D points ([[x, y]]), in order round it (Andrew's monotone chain). */
-function hull(pts) {
-  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const half = (list) => {
-    const out = [];
-    for (const q of list) {
-      while (out.length >= 2 && cross(out.at(-2), out.at(-1), q) <= 0) out.pop();
-      out.push(q);
-    }
-    out.pop();
-    return out;
-  };
-  return [...half(p), ...half(p.reverse())];
-}
-
-/**
- * The head's outline as seen (the spheroid's outer envelope): its surface sampled, each point put on
- * the screen by `project` (the head's own [x, y, z] cm → [x, y], or null), the hull of them; or null.
- */
-export function headEnvelope(project) {
-  const pts = [];
-  for (let i = -6; i <= 6; i++) {
-    const phi = (i / 6) * (Math.PI / 2);
-    for (let j = 0; j < 24; j++) {
-      const th = (j / 24) * Math.PI * 2;
-      const q = project([HEAD[0] * Math.cos(phi) * Math.cos(th), HEAD[1] * Math.sin(phi), HEAD[2] * Math.cos(phi) * Math.sin(th)]);
-      if (!q) return null;
-      pts.push(q);
-    }
-  }
-  return hull(pts);
-}
 const NO_HEAD = [0, -12, -60]; // (where a head would be, when none is seen)
 const DIST = 170; // how far the view stands from its target (cm)
 const CAMERA_HANDLE = 1.6; // the camera box's half-size (cm)
@@ -360,9 +324,6 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
   }
   // (green in range, red out of it)
   const headRGB = lost || outside ? '255, 110, 96' : '79, 216, 168';
-  const dash = lost ? [2, 4] : null;
-  const headColour = `rgba(${headRGB}, 0.9)`;
-  const headFaint = `rgba(${headRGB}, 0.45)`;
 
   // the head's rest position (Set Head Position; else the last calibration's): a dotted grey oval, the
   // head's size, facing the camera, at its distance
@@ -389,20 +350,8 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
   const ay = [R[3], R[4], R[5]];
   const az = [R[6], R[7], R[8]];
   const toWorld = (l) => head.map((v, k) => v + ax[k] * l[0] + ay[k] * l[1] + az[k] * l[2]);
-  line(ring(head, ax, ay, HEAD[0], HEAD[1]), headColour, 1.5, true, dash);
-  line(ring(head, az, ay, HEAD[2], HEAD[1]), headFaint, 1, true, dash);
-  line(ring(head, ax, az, HEAD[0], HEAD[2]), headFaint, 1, true, dash);
-  const outline = headEnvelope((l) => P(toWorld(l)));
-  if (outline) {
-    g.strokeStyle = `rgba(${headRGB}, 0.7)`;
-    g.lineWidth = 1.2 * r;
-    g.setLineDash(dash ? dash.map((v) => v * r) : []);
-    g.beginPath();
-    outline.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])));
-    g.closePath();
-    g.stroke();
-    g.setLineDash([]);
-  }
+  // (the same head as the camera's picture draws: headModel.js)
+  drawHeadModel(g, (l) => P(toWorld(l)), { rgb: headRGB, lost, open: latest?.open, mouth: latest?.mouth, parts: latest?.parts, px: r });
   // (in range: where it is from your head position, as Head Tracking's map says it)
   const from = !lost && !outside && rest?.place && latest?.features ? viewOffset(headPlace(latest.features), rest.place, undefined, F.turn) : null;
   if (from) line([rest.place, headPlace(latest.features)], 'rgba(232, 236, 242, 0.55)', 1.4, false, [5, 5]);
@@ -425,13 +374,9 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
   const inPage = page && page[0].map((v, k) => v + (page[1][k] - v) * clamp01(gazeAt.x) + (page[3][k] - v) * clamp01(gazeAt.y));
   const hit = inPage ? D(inPage) : t != null ? D(hd.map((v, k) => v + dd[k] * t)) : null;
 
-  // the eyes: an oval each, as the camera's picture draws them, the pupil, the sight line
-  for (const at of EYE_AT) {
-    const c = toWorld(at);
-    line(ring(c, ax, ay, EYE_R, EYE_RY, 24), EYE_COLOUR, 1.5, true);
-    dot(c.map((v, k) => v + ray.dir[k] * EYE_RY), EYE_COLOUR, 2.5);
-    if (hit) line([c, hit], 'rgba(90, 160, 255, 0.9)', 1.4, false, [1.5, 4]); // (the gaze reticle's blue)
-  }
+  // the sight line, from the nose's tip to where Face Aiming aims
+  const tip = toWorld(noseTip(latest?.parts));
+  if (hit) line([tip, hit], 'rgba(90, 160, 255, 0.9)', 1.4, false, [1.5, 4]); // (the aim reticle's blue)
   if (hit) {
     dot(hit, '#5aa0ff', 5);
     const q = P(hit);
@@ -442,6 +387,6 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
       g.arc(q[0], q[1], 8 * r, 0, Math.PI * 2);
       g.stroke();
     }
-    label(hit, inPage ? 'Eye aim' : 'Gaze on display', '#9cc6ff');
+    label(hit, inPage ? 'Face aim' : 'Face aim on display', '#9cc6ff');
   }
 }

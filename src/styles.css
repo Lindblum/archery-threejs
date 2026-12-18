@@ -460,7 +460,7 @@ kbd {
   font-size: 13px;
 }
 
-/* Controls → Calibrate Eye Aiming: the whole window */
+/* Controls → Calibrate Face Aiming: the whole window */
 .eye-wizard { position: fixed; inset: 0; z-index: 50; background: #0b0e16; cursor: none; }
 .eye-wizard .card { cursor: auto; }
 .eye-wizard-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }

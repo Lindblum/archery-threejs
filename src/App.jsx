@@ -10,9 +10,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import Hud, { useMenuKeys } from './Hud.jsx';
 import EyeWizard from './eye/EyeWizard.jsx';
 import HeadWizard from './eye/HeadWizard.jsx';
-import { DEFAULT_SIGNS, loadHeadCalibration, saveHeadCalibration, viewOffset } from './eye/head.js';
+import { DEFAULT_SIGNS, loadHeadCalibration, saveHeadCalibration, viewOffset, viewportRect } from './eye/head.js';
 import { headCheck, headPlace, loadSeat, seatPlace } from './eye/position.js';
-import { loadDisplay } from './eye/display.js';
+import { displayModel, loadDisplay } from './eye/display.js';
 import { EyeTracker, allowCameras, cameraError, listCameras } from './eye/tracker.js';
 import { GazeFilter, predictGaze, usableCalibration } from './eye/calibration.js';
 import { Game } from './game/Game.js';
@@ -113,7 +113,7 @@ function loadSettings() {
   if (out.eyeMode === 'crosshair') out.eyeMode = 'steer'; // (Crosshair is gone: the eyes only turn the view)
   if (saved.headTrack !== undefined && saved.headMode === undefined) out.headMode = saved.headTrack ? 'move' : 'off'; // (Head Tracking was a switch)
   delete out.headTrack;
-  if (saved.eyeTrack === false) out.eyeMode = 'off'; // (Eye Tracking's switch is gone: Eye Aiming's Off is it)
+  if (saved.eyeTrack === false) out.eyeMode = 'off'; // (Eye Tracking's switch is gone: Face Aiming's Off is it)
   delete out.eyeTrack;
   if (XR_VIEWS.includes(out.view)) out.view = 'normal'; // (XR is entered by a press, not on load)
   for (const [k, spec] of Object.entries(SLIDERS)) out[k] = snapToSlider(spec, saved[k]);
@@ -259,7 +259,7 @@ export default function App() {
       gyroMode: gyro && !inXR ? settings.gyroMode : 'off',
       gyroSensitivity: settings.gyroSensitivity,
       eyeSensitivity: settings.eyeSensitivity,
-      eyeMode: usableCalibration(calibrations[settings.camera]) && !inXR ? settings.eyeMode : 'off',
+      eyeMode: settings.camera && !inXR ? settings.eyeMode : 'off', // (uncalibrated, it aims by the display's geometry)
       headMode: settings.camera && !inXR ? settings.headMode : 'off',
       headParallax: settings.headParallax,
       headWindow: settings.headWindow,
@@ -319,10 +319,10 @@ export default function App() {
   useEffect(() => {
     if (import.meta.env.DEV && wizard && !settings.camera && cameras[0]) set({ camera: cameras[0].deviceId });
   }, [wizard, cameras, settings.camera]);
-  // the eye tracker: on while calibrating, or while Eye Aiming is on with a calibration for the camera
-  // (one made before Eye Aiming followed the head is set aside: it needs doing again)
+  // the eye tracker: on while calibrating, or while Face Aiming is on with a calibration for the camera
+  // (one made before Face Aiming followed the head is set aside: it needs doing again)
   const calibration = usableCalibration(calibrations[settings.camera]) ? calibrations[settings.camera] : null;
-  const eyeOn = Boolean(settings.camera) && !inXR && (wizard || (settings.eyeMode !== 'off' && calibration));
+  const eyeOn = Boolean(settings.camera) && !inXR && (wizard || settings.eyeMode !== 'off');
   // (and while Head Tracking is on: it needs no calibration, only the face's place)
   const headOn = Boolean(settings.camera) && !inXR && (headWizard || settings.headMode !== 'off');
   const trackerOn = eyeOn || headOn;
@@ -334,7 +334,7 @@ export default function App() {
   useEffect(() => () => tracker.stop(), [tracker]);
   // the camera tracking's guide (Game.js drawTrackGuide): with the head out of the picture, or near its
   // edge, for a moment, the way back toward home: Head Tracking's home, else your head position, else
-  // the last Eye Aiming calibration's head, else the picture's middle (the direction by the head's
+  // the last Face Aiming calibration's head, else the picture's middle (the direction by the head's
   // calibrated axes, so it's the way you move)
   const guideOn = trackerOn && !anyWizard;
   const guideCal = useRef(headCal);
@@ -368,26 +368,36 @@ export default function App() {
     });
   }, [guideOn, tracker, settings.camera, calibration]);
 
-  // where the eyes look, smoothed, for the game (held a moment through a blink)
+  // where the face points, smoothed, for the game
   const smoothing = useRef(settings.eyeSmoothing);
   smoothing.current = settings.eyeSmoothing;
   useEffect(() => {
     const filter = new GazeFilter();
     let last = null;
+    // with no calibration, a rough aim: the face's ray where it meets the display (its size and the
+    // camera's place, from the calibration screens), then that place within the browser's rectangle
+    const display = calibration ? null : loadDisplay();
+    const rough = display && displayModel(display);
+    const roughGuess = (features) => {
+      const d = predictGaze(rough, features);
+      if (!d) return null;
+      const v = viewportRect();
+      return { x: (d.x - v.x) / v.w, y: (d.y - v.y) / v.h };
+    };
     game.current?.setEyeSource(() => {
       const l = tracker.latest;
       const now = performance.now();
-      if (!calibration || !l) return null;
-      if (l.face && !l.blink) {
+      if (!l) return null;
+      if (l.face) {
         if (l.time !== last?.time) {
-          const guess = predictGaze(calibration, l.features);
+          const guess = calibration ? predictGaze(calibration, l.features) : roughGuess(l.features);
           const p = guess && filter.filter(guess, l.time, smoothing.current);
           if (p) last = { time: l.time, p };
         }
-      } else if (l.face) filter.blinked(l.time);
+      }
       return last && now - last.time < 400 ? last.p : null;
     });
-  }, [calibration, tracker]);
+  }, [calibration, tracker, anyWizard]);
 
   // the cards' buttons on the pad (A, B) and the keys (Space)
   const phase = snap?.phase ?? 'practice';
@@ -535,11 +545,6 @@ export default function App() {
         return;
       }
       set({ [choice.id]: choice.value });
-      // Eye Aiming turned on with no calibration for this camera yet: straight to the calibration
-      if (choice.id === 'eyeMode' && choice.value !== 'off' && !usableCalibration(calibrations[settings.camera])) {
-        setOpen(false);
-        setWizard(true);
-      }
       return;
     }
     if (TOGGLES.includes(id)) {
@@ -615,7 +620,7 @@ export default function App() {
         setOpen(false);
         setHeadWizard(true);
       } else if (e.code === 'KeyC' && !inXR && settings.camera) {
-        // C: Calibrate Eye Aiming
+        // C: Calibrate Face Aiming
         e.preventDefault();
         setOpen(false);
         setWizard(true);
@@ -706,7 +711,7 @@ export default function App() {
           }}
         />
       )}
-      {!anyWizard && trackerStatus === 'error' && trackerOn && <p className="toast">{eyeOn ? 'Eye Aiming' : 'Head Tracking'}: {tracker.error}</p>}
+      {!anyWizard && trackerStatus === 'error' && trackerOn && <p className="toast">{eyeOn ? 'Face Aiming' : 'Head Tracking'}: {tracker.error}</p>}
       {cameraProblem && open && <p className="toast">Camera: {cameraProblem}</p>}
       {xrProblem && open && <p className="toast">XR: {xrProblem}</p>}
     </div>

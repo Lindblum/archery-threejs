@@ -1,4 +1,4 @@
-// The display Eye Aiming looks at, as the player describes it in Calibrate Eye Aiming: its size, and where
+// The display Face Aiming looks at, as the player describes it in Calibrate Face Aiming: its size, and where
 // the camera sits on it. Kept in localStorage (one display: the one the camera is on).
 //
 // In the camera's own space (cm; the camera at the origin looking along -z, y up, x to the player's
@@ -83,7 +83,7 @@ export const fromEdges = (e) => ({ width: e.l - e.r, height: e.t - e.b, cameraX:
 /** Where the display's share (u across, v down) lies in the camera's space (cm). */
 export const displayPlane = (d) => (u, v) => ({ x: d.cameraX - (u - 0.5) * d.width, y: -d.cameraY - v * d.height, z: d.cameraZ ?? 0 });
 
-/** The display as a mapping, for predictGaze (the plane to the display's shares, the usual eye gain). */
+/** The display as a mapping, for predictGaze (the plane to the display's shares: the face's ray where it meets it). */
 export const displayModel = (d) => ({
   center: [0.5, 0.02],
   gain: [2.5, 2.5],

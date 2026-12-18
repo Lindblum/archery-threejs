@@ -1,4 +1,4 @@
-// The webcam eye tracker behind Controls → Eye Aiming: MediaPipe's face landmarker (478 points, the
+// The webcam eye tracker behind Controls → Face Aiming: MediaPipe's face landmarker (478 points, the
 // irises among them) run on each camera frame, boiled down to a few numbers that move with the
 // gaze (features), which the calibration (calibration.js) maps onto the screen.
 //
@@ -19,12 +19,16 @@ const EYES = [
   { corners: [33, 133], lids: [159, 145], iris: 468 }, // the person's right (the picture's left)
   { corners: [362, 263], lids: [386, 374], iris: 473 },
 ];
+// the mouth: its corners, and the lips' inner middles (top, bottom)
+const MOUTH = { corners: [61, 291], lips: [13, 14] };
+const NOSE_TIP = 1;
+const MP_FOV = 63; // the camera MediaPipe fits its pose to (degrees, up and down)
 const BLINK = 0.14; // lids closer than this share of the eye's width: a blink (no sample)
 
 let landmarkerPromise = null;
 function getLandmarker() {
   landmarkerPromise ??= (async () => {
-    // (loaded only when Eye Aiming is first used: most rounds never need it)
+    // (loaded only when Face Aiming is first used: most rounds never need it)
     const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
     const files = await FilesetResolver.forVisionTasks(WASM);
     const options = (delegate) => ({
@@ -210,10 +214,43 @@ export class EyeTracker {
       angle: Math.atan2(chin.y - top.y, chin.x - top.x) - Math.PI / 2,
       aspect: h / w,
     };
+    // the mouth: how open (the lips' gap, a share of its width) and how wide (its width against the
+    // eyes' outer corners', so a smile widens it), for the calibration views' simple mouth
+    const [ml, mr] = MOUTH.corners.map(P);
+    const [lt, lb] = MOUTH.lips.map(P);
+    const mw = Math.hypot(mr.x - ml.x, mr.y - ml.y) || 1;
+    const eyesW = Math.hypot(P(263).x - P(33).x, P(263).y - P(33).y) || 1;
+    const mouth = { open: Math.hypot(lb.x - lt.x, lb.y - lt.y) / mw, wide: mw / eyesW };
+    // the pose as MediaPipe fit it (its own camera: 63° up and down, the picture's aspect), to draw the
+    // head on the picture so the face model lands on the face; and the face's parts in the head's own
+    // axes (cm), from the landmarks (each along its pixel's ray, at the head's depth plus its own)
+    const tanY = Math.tan((MP_FOV / 2) * (Math.PI / 180));
+    const tanX = (tanY * w) / h;
+    const t = [m[12], m[13], m[14]];
+    const pose = { rotation, t, tanX, tanY };
+    const across = 2 * tanX * -t[2]; // (the picture's width, cm, at the head's depth: the landmarks' z is in its units)
+    const local = (i) => {
+      const zc = t[2] - marks[i].z * across;
+      const p = [(2 * marks[i].x - 1) * tanX * -zc, (1 - 2 * marks[i].y) * tanY * -zc, zc];
+      const d = [p[0] - t[0], p[1] - t[1], p[2] - t[2]];
+      return [0, 1, 2].map((k) => rotation[k * 3] * d[0] + rotation[k * 3 + 1] * d[1] + rotation[k * 3 + 2] * d[2]);
+    };
+    const parts = {
+      eyes: EYES.map((e) => ({ corners: e.corners.map(local), lids: e.lids.map(local) })),
+      nose: local(NOSE_TIP),
+      mouth: { corners: MOUTH.corners.map(local), lips: MOUTH.lips.map(local) },
+      // (the face's top, chin and sides, to size the head by)
+      forehead: local(10),
+      chin: local(152),
+      cheeks: [local(234), local(454)],
+    };
     return {
       time,
       face: true,
       outline,
+      mouth,
+      pose,
+      parts,
       blink: open < BLINK,
       open,
       features: [ex, ey, ...rotation, ...place],

@@ -6,14 +6,14 @@ export const CONTROLS = {
   mk: {
     mouse: {
       left: 'Hold: draw and pull back\n(longer: faster, straighter)\nLet go: loose',
-      right: 'Drawn: let the bow down\nElse: recentre Gyro / Eye Aiming / Head',
+      right: 'Drawn: let the bow down\nElse: recentre Gyro / Face Aiming / Head',
       move: 'Turn and aim\n(click the view first)',
     },
     keys: [
       { keys: ['W', 'A', 'S', 'D'], action: 'Walk / strafe' },
       { keys: ['Shift'], action: 'Held: run (not while drawn)' },
       { keys: ['Space'], action: 'Start a round / save a score' },
-      { keys: ['C'], action: 'Calibrate Eye Aiming' },
+      { keys: ['C'], action: 'Calibrate Face Aiming' },
       { keys: ['H'], action: 'Calibrate Head Tracking' },
       { keys: ['Enter', '/', 'Esc'], action: 'Options (Esc frees the mouse first)' },
       { keys: ['W', 'S', '/', '↑', '↓'], action: 'Mouse over a menu: step through it' },
@@ -25,7 +25,7 @@ export const CONTROLS = {
   pad: {
     L: 'Walk / strafe',
     L3: 'Press in: run (till the stick lets go)',
-    R3: 'Recentre Gyro / Eye Aiming / Head',
+    R3: 'Recentre Gyro / Face Aiming / Head',
     R: 'Turn and aim',
     LT: 'Hold: draw the bow\nLet go: let it down',
     RT: 'Drawn, hold: pull back\nLet go: loose',

@@ -1,4 +1,4 @@
-// Controls → Calibrate Head Tracking: the whole window, as Calibrate Eye Aiming's, with the camera's
+// Controls → Calibrate Head Tracking: the whole window, as Calibrate Face Aiming's, with the camera's
 // picture and a 3D map (headMap.js) of the display, the camera, home, the reach and the head.
 //
 // The steps: sit as you'll play and hold still (home: the head's mean place over a steady second);
@@ -9,12 +9,12 @@
 // skipped (its usual is kept). Then the result: each reach, whether an axis was turned round, and the
 // head's offset live by the new calibration. Apply keeps it for this camera (head.js).
 // Set Head Position (R3, or a right click on the camera's picture) makes where the head is now home,
-// kept at once (the last leans kept with it), and your head position for Calibrate Eye Aiming too
+// kept at once (the last leans kept with it), and your head position for Calibrate Face Aiming too
 // (position.js: the dashed oval on the picture, solid when you're back in it).
-// The display's size and the camera's place on it are Calibrate Eye Aiming's (display.js), set here
+// The display's size and the camera's place on it are Calibrate Face Aiming's (display.js), set here
 // too: by the fields, or on the map (drag the camera, or an edge). Window takes its view from them.
-// The map shows the game camera's frustum, in Move or Window (switched here too, with Head
-// Parallax and Window Depth), to see what a lean does.
+// The map shows the game camera's frustum, in Move or Window (switched here too, with Motion
+// Multiplier and Window Depth), to see what a lean does.
 //
 // Keys: Space / Enter (or the pad's A) go on, R (or X) redoes, Esc (or B) goes back; R3, Set Head Position.
 
@@ -98,7 +98,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
     onCancel();
   };
   // Set Head Position: home where the head is now (on the result, the new calibration's; else kept at
-  // once, the last leans with it, or the usual), and your head position for Eye Aiming too
+  // once, the last leans with it, or the usual), and your head position for Face Aiming too
   const seatRef = useRef({ camera: null, seat: null });
   const setHeadPosition = () => {
     const p = head.current.place;
@@ -112,7 +112,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
   const actions = useRef({});
   actions.current = { start, use, cancel, setHeadPosition, phase, face, result };
 
-  // the map (as Calibrate Eye Aiming's): a drag turns it about the display's middle, or drags the camera or an edge it starts on
+  // the map (as Calibrate Face Aiming's): a drag turns it about the display's middle, or drags the camera or an edge it starts on
   const drag = useRef(null);
   const hover = useRef(null);
   const at = (e) => {
@@ -238,6 +238,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
           hd.place = next;
         }
         hd.rotation = latest.features.slice(2, 11);
+        hd.parts = latest.parts;
         hd.seenAt = now;
       }
       const seen = Boolean(latest?.face) && now - (hd.seenAt ?? 0) < 400;
@@ -260,7 +261,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
         pane.style.aspectRatio = String(aspect);
       }
       const check = headCheck(latest);
-      // (the dashed oval: your head position, as Calibrate Eye Aiming's; else home)
+      // (the dashed oval: your head position, as Calibrate Face Aiming's; else home)
       if (seatRef.current.camera !== tracker.deviceId) seatRef.current = { camera: tracker.deviceId, seat: loadSeat(tracker.deviceId) };
       const seat = seatRef.current.seat;
       drawPreview(preview.current, tracker, latest, {
@@ -272,11 +273,14 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
         check,
         zone: null,
         fov: displayRef.current.fov,
-        dots: false, // (the eyes' ovals only)
+        dots: false,
       });
       const step = a.phase === 'steps' && s ? STEPS[s.index] : null;
       drawHeadMap(map.current, {
         place: hd.place, // (out of sight: where it was last seen, dotted)
+        open: seen ? latest.open : undefined, // (the eyes' lids)
+        mouth: seen ? latest.mouth : undefined,
+        parts: hd.parts, // (the face's eyes, nose and mouth, measured; out of sight, as last seen)
         lost: !seen,
         outside: check?.moves.length ? (check.moves[0] === 'back' ? 'close' : 'far') : null, // (past the tracker's limits)
         rotation: hd.rotation,
@@ -319,7 +323,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
       setProgress(Math.min(1, s.still / HOME_S));
       if (s.still < HOME_S) return;
       s.home = [0, 1, 2].map((k) => s.samples.reduce((sum, p) => sum + p[k], 0) / s.samples.length);
-      // (home is your head position too, Calibrate Eye Aiming's: one place for both)
+      // (home is your head position too, Calibrate Face Aiming's: one place for both)
       const seat = saveSeat(tracker.deviceId, tracker.latest, tracker.fov, headOutline(tracker.latest, tracker.video.videoWidth, tracker.video.videoHeight, displayRef.current.fov), [...s.home]);
       if (seat) seatRef.current = { camera: tracker.deviceId, seat };
       next(s);
@@ -424,7 +428,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
               className="menu-btn"
               disabled={!face || phase === 'steps'}
               onClick={setHeadPosition}
-              title="Set where you sit now as home, and as your head position (a dashed outline of your head on the camera's picture; Calibrate Eye Aiming's too). Or R3, or a right click on the picture"
+              title="Set where you sit now as home, and as your head position (a dashed outline of your head on the camera's picture; Calibrate Face Aiming's too). Or R3, or a right click on the picture"
             >
               <Icon name="calSeat" />
               Set Head Position
@@ -501,7 +505,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
             />
             <SliderField
               icon="calParallax"
-              label={`Head Parallax: ${Math.round(parallax * 100)}%`}
+              label={`Motion Multiplier: ${Math.round(parallax * 100)}%`}
               spec={HEAD_PARALLAX}
               value={parallax}
               onChange={(headParallax) => onSetting({ headParallax })}
@@ -534,7 +538,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
               back between. About 20 s.
             </p>
             <p className="note">
-              Or just Set Head Position (R3, or right-click the picture) to make where you sit home, for Eye Aiming too. In the game, R3 resets home for
+              Or just Set Head Position (R3, or right-click the picture) to make where you sit home, for Face Aiming too. In the game, R3 resets home for
               the moment. Window mode needs your display's size and the camera's place set to match.
             </p>
           </>

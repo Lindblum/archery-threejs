@@ -5,7 +5,7 @@
 // act when pressed.
 //
 // Controls differs from the other projects' (a group with no settings): it has the gamepad and
-// aim settings first, Gyro Aiming, Eye Aiming and Head Tracking each a submenu of their own (one
+// aim settings first, Gyro Aiming, Face Aiming and Head Tracking each a submenu of their own (one
 // open at a time), then the shared drawing of the input last touched. In XR the
 // aiming settings (the mouse's, the gyro's, the eyes') are disabled: the bow is aimed by hand.
 
@@ -84,10 +84,10 @@ export function availableViews(env) {
   return VIEWS.filter((view) => (SCREEN_STEREO_VIEWS.includes(view) ? !env.headset : view === 'normal' || (view === 'hmd' && env.xr)));
 }
 
-/** Controls → Gyro Aiming and Eye Aiming, in list order. */
+/** Controls → Gyro Aiming and Face Aiming, in list order. */
 export const GYRO_MODES = ['off', 'drawn', 'always'];
 const GYRO_LABELS = { off: 'Off', drawn: 'While Drawn', always: 'Always' };
-/** Eye Aiming: off, or on (the view turns toward where you look; the arrow still flies where the bow points). */
+/** Face Aiming: off, or on (the view turns toward where your face points; the arrow still flies where the bow points). */
 // (Always keeps its old id, 'steer', so a saved On stays on)
 export const EYE_MODES = ['off', 'drawn', 'steer'];
 const EYE_LABELS = { off: 'Off', drawn: 'While Drawn', steer: 'Always' };
@@ -103,11 +103,11 @@ export const PICK_PREFIX = 'pick:';
 /** Controls → Aim Sensitivity (mouse and right stick) and Gyro Sensitivity: a multiplier. */
 export const AIM_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.05, default: 1 });
 export const GYRO_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.25, default: 1 });
-/** Controls → Eye Turn Speed: how fast the view turns toward where you look (1: as it did). */
+/** Controls → Turn Multiplier: how fast the view turns toward where your face points (1: as it did). */
 export const EYE_SENSITIVITY = Object.freeze({ min: 0.05, max: 2, step: 0.05, default: 1 });
-/** Controls → Eye Smoothing: how much the gaze is steadied (more: steadier, slower to follow). */
+/** Controls → Path Smoothing: how much the face's aim is steadied (more: steadier, slower to follow). */
 export const EYE_SMOOTHING = Object.freeze({ min: 0, max: 0.95, step: 0.05, default: 0.5 });
-/** Controls → Head Parallax: how far the camera moves for the head's move (1: as far). */
+/** Controls → Motion Multiplier: how far the camera moves for the head's move (1: as far). */
 export const HEAD_PARALLAX = Object.freeze({ min: 0.25, max: 5, step: 0.25, default: 2 });
 /** Controls → Head Tracking: off; Move (the camera follows the head); Window (the screen as a real window). */
 export const HEAD_MODES = ['off', 'move', 'window'];
@@ -241,11 +241,11 @@ function settingsById(state, env) {
   const cameras = (env.cameras ?? []).filter((c) => c.deviceId);
   const currentPad = state.gamepad === 'auto' ? null : pads.find((p) => p.id === state.gamepad);
   const camera = cameras.findIndex((c) => c.deviceId === state.camera);
-  // the camera's two uses, each turned on by itself: Eye Tracking (then its calibration and Eye Aiming) and Head Tracking
+  // the camera's two uses, each turned on by itself: Eye Tracking (then its calibration and Face Aiming) and Head Tracking
   const headCamera = camera >= 0;
   const headTracking = headCamera && state.headMode !== 'off' && Boolean(state.headMode);
   const eye = { ...(env.eye ?? {}), calibrated: camera >= 0 && Boolean(env.eye?.calibrated) };
-  const eyeAiming = eye.calibrated && state.eyeMode !== 'off';
+  const eyeAiming = camera >= 0 && state.eyeMode !== 'off'; // (calibrated or not: uncalibrated, it aims by the display's geometry)
   const items = [
     // --- Game ---
     {
@@ -343,40 +343,40 @@ function settingsById(state, env) {
         ],
         camera >= 0 ? state.camera : '',
       ),
-      title: env.cameraError ?? 'The webcam facing you, for Eye Tracking and Head Tracking (choosing one asks to use it; each is turned on below)',
+      title: env.cameraError ?? 'The webcam facing you, for Face Aiming and Head Tracking (choosing one asks to use it; each is turned on below)',
     },
     {
       id: 'calibrate',
-      label: env.eye?.calibrated ? `Calibrate Eye Aiming: ±${Math.round(env.eye.error)} px` : 'Calibrate Eye Aiming: Not Yet',
+      label: env.eye?.calibrated ? `Calibrate Face Aiming: ±${Math.round(env.eye.error)} px` : 'Calibrate Face Aiming: Not Yet',
       icon: 'calibrate',
       disabled: camera < 0,
-      title: camera < 0 ? 'Choose a Camera first' : 'Look at red dots round the screen until the game has learned where you look (about 10 s). Key: C',
+      title: camera < 0 ? 'Choose a Camera first' : 'Point your face at red dots round the screen until the game has learned where it points (about 10 s). Key: C',
     },
     {
       id: 'eyeMode',
-      label: `Eye Aiming (Experimental): ${EYE_LABELS[eyeAiming ? state.eyeMode : 'off'] ?? 'Off'}`,
+      label: `Face Aiming: ${EYE_LABELS[eyeAiming ? state.eyeMode : 'off'] ?? 'Off'}`,
       icon: eyeAiming ? 'eyeOn' : 'eyeOff',
       disabled: camera < 0,
       dropdown: camera >= 0 ? dropdown(state, 'eyeMode', EYE_MODES.map((m) => ({ value: m, label: EYE_LABELS[m], icon: m === 'off' ? 'eyeOff' : 'eyeOn' })), eyeAiming ? state.eyeMode : 'off') : undefined,
       title: camera >= 0
-        ? 'Experimental. Like a gyro: the view turns toward where you look, bringing it to the middle. While Drawn, only with the bow drawn; Always, all the time. The arrow still flies where the bow points (turned on the first time, it calibrates first)'
+        ? 'Like a gyro: the view turns toward where your face points, bringing it to the middle. While Drawn, only with the bow drawn; Always, all the time. The arrow still flies where the bow points. It works uncalibrated, from your display and camera settings; Calibrate Face Aiming makes it more exact'
         : 'Choose a Camera first',
     },
     {
       id: 'eyeSensitivity',
-      label: `Eye Turn Speed: ${percent(state.eyeSensitivity)}`,
+      label: `Turn Multiplier: ${percent(state.eyeSensitivity)}`,
       icon: 'eyeOn',
       slider: { ...EYE_SENSITIVITY, value: state.eyeSensitivity },
       disabled: !eye.calibrated,
-      title: eye.calibrated ? 'How fast the view turns toward where you look (more: quicker). How steadily the blue ring follows your eyes is Eye Smoothing' : 'Calibrate Eye Aiming first',
+      title: eye.calibrated ? 'How fast the view turns toward where your face points (more: quicker). How steadily the blue ring follows your face is Path Smoothing' : 'Calibrate Face Aiming first',
     },
     {
       id: 'eyeSmoothing',
-      label: `Eye Smoothing: ${percent(state.eyeSmoothing)}`,
+      label: `Path Smoothing: ${percent(state.eyeSmoothing)}`,
       icon: 'smoothing',
       slider: { ...EYE_SMOOTHING, value: state.eyeSmoothing },
       disabled: !eye.calibrated,
-      title: eye.calibrated ? 'How steadily the blue ring (where you look) follows your eyes: more, steadier but slower to catch up; less, quicker but jittery. It steers the view, so a steadier ring turns it more smoothly' : 'Calibrate Eye Aiming first',
+      title: eye.calibrated ? 'How steadily the blue ring (where your face points) follows it: more, steadier but slower to catch up; less, quicker but jittery. It steers the view, so a steadier ring turns it more smoothly' : 'Calibrate Face Aiming first',
     },
     {
       id: 'headMode',
@@ -397,7 +397,7 @@ function settingsById(state, env) {
     },
     {
       id: 'headParallax',
-      label: `Head Parallax: ${percent(state.headParallax)}`,
+      label: `Motion Multiplier: ${percent(state.headParallax)}`,
       icon: 'headOn',
       slider: { ...HEAD_PARALLAX, value: state.headParallax },
       disabled: !headTracking,
@@ -606,7 +606,7 @@ function labelSets(env) {
   labels.add('Find Gyro Controller: No Gyro in It');
   labels.add('Gyro Controller: PS4-Style Controller');
   for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
-  for (const name of ['Gyro Aiming', 'Eye Aiming', 'Head Tracking']) labels.add(name);
+  for (const name of ['Gyro Aiming', 'Face Aiming', 'Head Tracking']) labels.add(name);
   for (const c of COURSES) labels.add(`Course: ${c.name}`);
   return { labels: [...labels], sliderNames: [...sliderNames] };
 }

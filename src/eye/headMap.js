@@ -1,19 +1,20 @@
-// Calibrate Head Tracking's 3D map (HeadWizard.jsx), drawn as Eye Aiming's is (awarenessMap.js shares
+// Calibrate Head Tracking's 3D map (HeadWizard.jsx), drawn as Face Aiming's is (awarenessMap.js shares
 // its projection and the head's shape). In the camera's space (cm; the camera at the origin looking
 // along -z, y up, x to the player's left):
-//   - the display and the camera, as Calibrate Eye Aiming describes them (display.js);
+//   - the display and the camera, as Calibrate Face Aiming describes them (display.js);
 //   - home: a dotted oval where the head rests; the head's range, green and dotted in the webcam's
-//     view (as Eye Aiming's map), from home less the lean in to home plus the lean out (the reach
+//     view (as Face Aiming's map), from home less the lean in to home plus the lean out (the reach
 //     calibrated, else the usual), within the tracker's limits;
 //   - the head: three rings turned by its pose, its eyes, a line from home to it, its offset in words;
 //   - during a lean, an arrow from home the way to lean (by the tracker's usual axes);
 //   - the webcam's view (amber, dotted), and the game camera (a blue dot): where Head Tracking puts it
-//     (home plus the head's offset × Head Parallax) and its frustum (Move: the game's own field of
+//     (home plus the head's offset × Motion Multiplier) and its frustum (Move: the game's own field of
 //     view; Window: the display's, as you see it from home, its window Window Depth away);
 //   - the browser's page on the display, a dashed rectangle inside it.
-// Distances in the game are the room's (1 cm a cm); only the camera's move is scaled by Head Parallax.
+// Distances in the game are the room's (1 cm a cm); only the camera's move is scaled by Motion Multiplier.
 
-import { EYE_AT, EYE_COLOUR, EYE_R, EYE_RY, HEAD, browserCorners, displayGrid, headEnvelope, mapFrame, mapProjection } from './awarenessMap.js';
+import { HEAD, browserCorners, displayGrid, mapFrame, mapProjection } from './awarenessMap.js';
+import { drawHeadModel } from './headModel.js';
 import { FARTHEST, NEAREST } from './position.js';
 import { displayEdges, fovTangents } from './display.js';
 import { DEFAULT_SIGNS, browserLabel, offsetText, viewportRect, windowTangents } from './head.js';
@@ -56,7 +57,7 @@ export { offsetText };
  * numbers, tracker.js); `home`; `signs`, `reach` (head.js's calibration, either may be null);
  * `lean`: { axis, dir } the way being asked for, or null; `offset`: the head's view offset.
  */
-export function drawHeadMap(canvas, { place, lost = false, outside = false, rotation, home, signs, reach, lean, offset, display, view, aspect = 16 / 9, game = null, hover = null }) {
+export function drawHeadMap(canvas, { place, open, mouth, parts, lost = false, outside = false, rotation, home, signs, reach, lean, offset, display, view, aspect = 16 / 9, game = null, hover = null }) {
   if (!canvas) return;
   const r = devicePixelRatio;
   const w = (canvas.width = Math.round(canvas.clientWidth * r));
@@ -122,7 +123,7 @@ export function drawHeadMap(canvas, { place, lost = false, outside = false, rota
   const dz = display.cameraZ ?? 0; // (the display's plane: the camera this far forward of it)
   const corners = [[e.l, e.t, dz], [e.r, e.t, dz], [e.r, e.b, dz], [e.l, e.b, dz]].map(D);
   line(corners, 'rgba(232, 236, 242, 0.85)', 2, true);
-  // (the edge the pointer's on lit, as Eye Aiming's map: top, right, bottom, left)
+  // (the edge the pointer's on lit, as Face Aiming's map: top, right, bottom, left)
   const SEG = { t: [0, 1], r: [1, 2], b: [2, 3], l: [3, 0] };
   for (const k of hover?.edges ?? []) line(SEG[k].map((i) => corners[i]), '#5aa0ff', 4);
   label(corners[0], `Display: ${display.width} × ${display.height} cm (top left)`);
@@ -165,7 +166,7 @@ export function drawHeadMap(canvas, { place, lost = false, outside = false, rota
     label(back[0], `Head range: far (${Math.round(range.far)} cm)`, 'rgba(79, 216, 168, 0.85)');
   }
   // the game camera: Move, a dot where Head Tracking puts it; Window, just the window it looks through
-  // (at 100% Head Parallax and Window Depth: Screen, the browser's rectangle)
+  // (at 100% Motion Multiplier and Window Depth: Screen, the browser's rectangle)
   if (home) {
     const homeD = F.turn ? F.turn.toDisplay(home) : home;
     const d = -homeD[2] + dz; // (home to the display)
@@ -226,33 +227,8 @@ export function drawHeadMap(canvas, { place, lost = false, outside = false, rota
   const toWorld = (l) => place.map((v, k) => v + ax[k] * l[0] + ay[k] * l[1] + az[k] * l[2]);
   // (red out of frame, or past the tracker's limits; out of frame, dotted where it was last seen)
   const rgb = lost || tooNear || tooFar ? '255, 110, 96' : '79, 216, 168';
-  const dash = lost ? [2, 4] : null;
-  line(ring(place, ax, ay, HEAD[0], HEAD[1]), `rgba(${rgb}, ${lost ? 0.7 : 0.9})`, 1.5, true, dash);
-  line(ring(place, az, ay, HEAD[2], HEAD[1]), `rgba(${rgb}, 0.45)`, 1, true, dash);
-  line(ring(place, ax, az, HEAD[0], HEAD[2]), `rgba(${rgb}, 0.45)`, 1, true, dash);
-  // the eyes: an oval each, as the camera's picture draws them, the pupil looking straight out of the face
-  for (const e of EYE_AT) {
-    const c = toWorld(e);
-    line(ring(c, ax, ay, EYE_R, EYE_RY, 24), lost ? 'rgba(255, 110, 96, 0.6)' : EYE_COLOUR, 1.5, true, dash);
-    const q = !lost && P(c.map((v, k) => v + az[k] * EYE_RY));
-    if (q) {
-      g.fillStyle = EYE_COLOUR;
-      g.beginPath();
-      g.arc(q[0], q[1], 2.5 * r, 0, Math.PI * 2);
-      g.fill();
-    }
-  }
-  const outline = headEnvelope((l) => P(toWorld(l)));
-  if (outline) {
-    g.strokeStyle = `rgba(${rgb}, 0.7)`;
-    g.lineWidth = 1.2 * r;
-    g.setLineDash(dash ? dash.map((v) => v * r) : []);
-    g.beginPath();
-    outline.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])));
-    g.closePath();
-    g.stroke();
-    g.setLineDash([]);
-  }
+  // (the same head as the camera's picture draws: headModel.js)
+  drawHeadModel(g, (l) => P(toWorld(l)), { rgb, lost, open, mouth, parts, px: r });
   const tag = toWorld([HEAD[0], HEAD[1] * 0.6, 0]);
   if (lost) label(tag, 'Head: out of frame', 'rgba(255, 110, 96, 0.9)');
   else if (tooNear || tooFar) {
