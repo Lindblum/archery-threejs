@@ -71,7 +71,7 @@ export function mapProjection(w, h, view) {
     const z2 = sp * y0 + cp * z1;
     const d = DIST - z2;
     if (d < 1) return null;
-    return [w / 2 + (f * x1) / d, h / 2 - (f * y2) / d];
+    return [w / 2 + (f * x1) / d, h / 2 - (f * y2) / d, d]; // (and its depth, for what's behind)
   };
   /** The view's axes (x1, y2, z2) back into the camera's space (a direction). */
   const unturn = ([x1, y2, z2]) => {

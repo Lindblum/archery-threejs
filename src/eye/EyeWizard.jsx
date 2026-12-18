@@ -22,7 +22,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CALIBRATION_POINTS, GazeFilter, fitCalibration, predictGaze, usableCalibration } from './calibration.js';
 import { playTick, playScore } from '../sound.js';
-import { drawHeadModel, headCentre, headShape } from './headModel.js';
+import { FACE_AT, FIT_AT, drawHeadModel, headShape } from './headModel.js';
 import { defaultMapView, headEnvelope, dragBrowser, dragDisplay, drawAwarenessMap, edgeCursor, mapHit, mapProjection, zoomMapView } from './awarenessMap.js';
 import {
   CAMERA_X,
@@ -783,18 +783,9 @@ function headProjector(latest, vw, vh, fov, ox, oy, dw, dh) {
   const ay = [R[3], R[4], R[5]];
   const az = [R[6], R[7], R[8]];
   let cx, cy, S;
-  // (with the pose as MediaPipe fit it: through its own camera, so the face model lands on the face)
-  const pose = latest.pose;
-  if (pose) {
-    const { rotation: Q, t, tanX, tanY } = pose;
-    const at = (l) => {
-      const c = [0, 1, 2].map((k) => t[k] + Q[k] * l[0] + Q[3 + k] * l[1] + Q[6 + k] * l[2]);
-      const d = Math.max(1, -c[2]);
-      return [ox + (0.5 + c[0] / d / tanX / 2) * dw, oy + (0.5 - c[1] / d / tanY / 2) * dh];
-    };
-    const [hx, hy] = at(headCentre(latest.parts));
-    return { cx: hx, cy: hy, S: dw / (2 * tanX * Math.max(1, -t[2])), at };
-  }
+  // (fitted to the face as the picture shows it, as before the eyes, nose and mouth were drawn: not
+  // through MediaPipe's own camera, whose place for the head drifts from the face, and grows or
+  // shrinks it with its distance)
   if (o) {
     cx = ox + o.x * dw;
     cy = oy + o.y * dh;
@@ -805,12 +796,12 @@ function headProjector(latest, vw, vh, fov, ox, oy, dw, dh) {
     cy = oy + t.v * dh;
     S = (t.ru * dw) / 7.5;
   }
-  // (the camera's +x is the picture's +u, its +y up the picture; the head's middle is a little above
-  // and behind the face's: FACE_AT)
+  // (the camera's +x is the picture's +u, its +y up the picture. `l` in the head model's axes, about
+  // the face model's origin; the picture's fit is about the face's middle, FIT_AT + FACE_AT in them)
   const at = (l) => {
-    const m = [l[0] - FACE_AT[0], l[1] - FACE_AT[1], l[2] - FACE_AT[2]];
-    const v = [0, 1].map((k) => ax[k] * m[0] + ay[k] * m[1] + az[k] * m[2]);
-    return [cx + v[0] * S, cy - v[1] * S];
+    const m = [0, 1, 2].map((k) => l[k] - FIT_AT[k] - FACE_AT[k]);
+    const v = [0, 1, 2].map((k) => ax[k] * m[0] + ay[k] * m[1] + az[k] * m[2]);
+    return [cx + v[0] * S, cy - v[1] * S, -v[2]]; // (and its depth: the camera looks along -z)
   };
   return { cx, cy, S, at };
 }
@@ -821,10 +812,8 @@ function headProjector(latest, vw, vh, fov, ox, oy, dw, dh) {
  * head as the map draws it (three rings and its outline), green within the tracker's limits and the last
  * calibration's zone, red outside them, amber near the picture's edge; and an arrow toward the picture's middle when the eyes are near its edge.
  */
-// the face's landmarks against the head (cm): half the forehead-to-chin height, and the middle of the
-// forehead, chin and cheeks in the head's own axes (x across, y up, z forward) from its middle
+// the face's landmarks against the head (cm): half the forehead-to-chin height (FACE_AT: headModel.js)
 const FACE_HALF = 8.5;
-const FACE_AT = [0, -0.6, 2.75];
 
 function drawPlaceGuide(g, { sat, check, zone, fov }, latest, lost, vw, vh, ox, oy, dw, dh) {
   const oval = (place) => {

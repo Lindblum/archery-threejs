@@ -15,37 +15,63 @@ export const NOSE = { base: [0, -3.4, 3.6], tip: [0, -3.4, 6], r: 1.5 };
 export const MOUTH = { at: [0, -5.7, 4.6], r: 2.5 };
 const MOUTH_WIDE = 0.55; // its usual width against the eyes' outer corners' (the tracker's `wide`)
 export const HEAD = [8, 11.5, 10]; // (the whole head's half-sizes, about its middle; the camera's picture draws it too)
-// the head's middle against the face model's origin: set back, so the face (the nose's tip, 6 cm in front) stands just out of its front
-export const HEAD_AT = [0, 0, -4.5];
-// …or, with the face's parts measured (the tracker's `parts`), sized and placed by the face: as wide
-// as the face's sides (the head a little wider, past the ears), its forehead-to-chin height about
-// two thirds of the head's (the crown above the hairline), as deep as most heads for that height,
-// its chin at the bottom and its forehead at the front
-const HEAD_WIDE = 1.08; // (half the cheeks' span)
-const HEAD_TALL = 0.66; // (the forehead-to-chin height)
-const HEAD_DEEP = 0.87; // (the head's half-height)
-const FRONT = 0.92; // (the forehead's place: this share of the half-depth in front of the middle)
-const NOSE_LONG = 2.4; // the nose's cone: its base this far behind the measured tip (cm)
+// the head's middle against the face model's origin: set back, so its front is about the forehead's
+// (the nose's tip, 6 cm in front, stands out of it: 4.5 cm back, the head sat too far forward on the face)
+export const HEAD_AT = [0, 0, -6.5];
+const NOSE_OUT = 4.5; // the nose's cone: how far its tip stands out of the head's surface (cm), its base on that surface
 
 const sub = (a, b) => a.map((v, k) => v - b[k]);
 const mid = (a, b) => a.map((v, k) => (v + b[k]) / 2);
 const len = (a) => Math.hypot(...a);
 
-/** The head's spheroid, in its own axes: { centre, half (its half-sizes) }, from the measured face (`parts`), else the usual. */
-export function headShape(parts) {
-  if (!parts?.chin) return { centre: HEAD_AT, half: HEAD };
-  const hx = (len(sub(parts.cheeks[1], parts.cheeks[0])) / 2) * HEAD_WIDE;
-  const hy = len(sub(parts.forehead, parts.chin)) * HEAD_TALL;
-  const hz = hy * HEAD_DEEP;
-  const centre = [(parts.cheeks[0][0] + parts.cheeks[1][0]) / 2, parts.chin[1] + hy, parts.forehead[2] - hz * FRONT];
-  return { centre, half: [hx, hy, hz] };
+// where each view's fit to the face puts the face model's origin's place: the head's middle as it was
+// first placed (HEAD_AT before it was set back) and the face's middle against that (a little below and
+// in front). The eyes, nose and mouth are drawn from it, as measured; the head about HEAD_AT.
+export const FACE_AT = [0, -0.6, 2.75];
+export const FIT_AT = [0, 0, -4.5];
+
+/**
+ * The head's spheroid, in its own axes: { centre, half (its half-sizes) }: the usual head's, whatever
+ * the face (sizing it by the measured face put it off: each view fits the usual head to the face).
+ */
+export function headShape() {
+  return { centre: HEAD_AT, half: HEAD };
 }
 
 /** The head's middle, in its own axes (see headShape). */
-export const headCentre = (parts) => headShape(parts).centre;
+export const headCentre = () => HEAD_AT;
 
-/** The nose's tip, in the head's own axes: measured (`parts`), else the face model's. */
-export const noseTip = (parts) => parts?.nose ?? NOSE.tip;
+/**
+ * The nose's cone, in the head's own axes: { base (on the head's surface), tip (NOSE_OUT out from it,
+ * along the head's forward) }, at the measured nose's height (`parts`; across, on the head's middle,
+ * where a nose is), else the face model's.
+ */
+export function noseCone(parts) {
+  const { centre: O, half: H } = headShape();
+  const y = parts?.nose ? parts.nose[1] : NOSE.tip[1];
+  const z = O[2] + H[2] * Math.sqrt(Math.max(0, 1 - ((y - O[1]) / H[1]) ** 2));
+  return { base: [0, y, z], tip: [0, y, z + NOSE_OUT] };
+}
+
+/** The nose's tip, in the head's own axes (see noseCone). */
+export const noseTip = (parts) => noseCone(parts).tip;
+
+/**
+ * `parts` with the eyes and mouth moved across together so the eyes' middle is on the head's (x = 0):
+ * what's measured off it is the measuring's error (a face is symmetric), not the face. Their shapes, as measured.
+ */
+function centred(parts) {
+  if (!parts?.eyes) return parts;
+  const corners = parts.eyes.flatMap((e) => e.corners);
+  const dx = corners.reduce((sum, c) => sum + c[0], 0) / corners.length;
+  const shift = (p) => [p[0] - dx, p[1], p[2]];
+  const moved = (pair) => pair.map(shift);
+  return {
+    ...parts,
+    eyes: parts.eyes.map((e) => ({ corners: moved(e.corners), lids: moved(e.lids) })),
+    mouth: { corners: moved(parts.mouth.corners), lips: moved(parts.mouth.lips) },
+  };
+}
 
 /** The convex hull of 2D points ([[x, y]]), in order round it (Andrew's monotone chain). */
 function hull(pts) {
@@ -88,7 +114,8 @@ const OPEN = 0.3; // the lids' usual gap, a share of the eye's width (the tracke
  * null). `rgb`: the head's colour ('r, g, b'); `lost`: out of frame (dotted, the eyes red); `open`:
  * the lids' gap (the tracker's), or undefined for open; `px`: line widths' scale (the canvas's pixels).
  */
-export function drawHeadModel(g, project, { rgb, lost = false, open, mouth, parts, px = 1 }) {
+export function drawHeadModel(g, project, { rgb, lost = false, open, mouth, parts: raw, px = 1 }) {
+  const parts = centred(raw);
   const dash = lost ? [2 * px, 4 * px] : [];
   const stroke = (pts, colour, width, closed = true) => {
     if (pts.some((q) => !q)) return;
@@ -99,6 +126,27 @@ export function drawHeadModel(g, project, { rgb, lost = false, open, mouth, part
     pts.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])));
     if (closed) g.closePath();
     g.stroke();
+  };
+  // a closed line on the head's surface, its far side (deeper than the head's middle, where the
+  // projection gives a depth as a third value) dashed
+  const ref = project(headShape().centre)?.[2];
+  const surface = (pts, colour, width) => {
+    if (pts.some((q) => !q)) return;
+    if (lost || ref == null || pts.some((q) => q[2] == null)) return stroke(pts, colour, width);
+    const far = pts.map((q, i) => (q[2] + pts[(i + 1) % pts.length][2]) / 2 > ref);
+    g.strokeStyle = colour;
+    g.lineWidth = width * px;
+    for (const back of [false, true]) {
+      g.setLineDash(back ? [3 * px, 3 * px] : []);
+      g.beginPath();
+      pts.forEach((q, i) => {
+        if (far[i] !== back) return;
+        const n = pts[(i + 1) % pts.length];
+        if (i === 0 || far[i - 1] !== back) g.moveTo(q[0], q[1]);
+        g.lineTo(n[0], n[1]);
+      });
+      g.stroke();
+    }
   };
   // an ellipse about `c` in the head's (a, b) plane (axis indices), radii ra, rb
   const ring = (c, a, b, ra, rb, n = 40) =>
@@ -121,9 +169,9 @@ export function drawHeadModel(g, project, { rgb, lost = false, open, mouth, part
     });
   };
   const { centre: O, half: H } = headShape(parts);
-  stroke(ring(O, 2, 1, H[2], H[1]), `rgba(${rgb}, 0.45)`, 1);
-  stroke(ring(O, 0, 2, H[0], H[2]), `rgba(${rgb}, 0.45)`, 1);
-  stroke(ring(O, 0, 1, H[0], H[1]), `rgba(${rgb}, 0.9)`, 1.5);
+  surface(ring(O, 2, 1, H[2], H[1]), `rgba(${rgb}, 0.45)`, 1);
+  surface(ring(O, 0, 2, H[0], H[2]), `rgba(${rgb}, 0.45)`, 1);
+  surface(ring(O, 0, 1, H[0], H[1]), `rgba(${rgb}, 0.9)`, 1.5);
   const outline = headEnvelope(project, O, H);
   if (outline) stroke(outline, `rgba(${rgb}, 0.7)`, 1.2);
   const feature = lost ? 'rgba(255, 110, 96, 0.6)' : EYE_COLOUR;
@@ -144,10 +192,10 @@ export function drawHeadModel(g, project, { rgb, lost = false, open, mouth, part
     const my = Math.max(0.15, mx * (mouth ? Math.min(1, mouth.open) : 0.06));
     stroke(ring(MOUTH.at, 0, 1, mx, my, 32), feature, 1.5);
   }
-  // the nose: a cone back from its tip, along the head's forward
-  const nose = noseTip(parts);
-  const rim = ring(sub(nose, [0, 0, NOSE_LONG]), 0, 1, NOSE.r, NOSE.r, 16);
-  const tip = project(nose);
+  // the nose: a cone from the head's surface out along its forward
+  const cone = noseCone(parts);
+  const rim = ring(cone.base, 0, 1, NOSE.r, NOSE.r, 16);
+  const tip = project(cone.tip);
   const faint = lost ? 'rgba(255, 110, 96, 0.4)' : 'rgba(79, 216, 168, 0.45)'; // (as faint and thin as the head's side rings)
   stroke(rim, faint, 1);
   for (let k = 0; k < rim.length; k += 4) stroke([rim[k], tip], faint, 1, false);
