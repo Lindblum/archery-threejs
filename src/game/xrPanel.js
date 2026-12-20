@@ -184,9 +184,9 @@ function drawWell(ctx, r) {
 
 function drawButtonFrame(ctx, r, { hot, disabled, primary }) {
   roundRect(ctx, r.x, r.y, r.w, r.h, 18);
-  ctx.fillStyle = disabled ? 'rgba(255, 255, 255, 0.04)' : hot ? 'rgba(255, 255, 255, 0.24)' : primary ? 'rgba(90, 160, 255, 0.28)' : 'rgba(255, 255, 255, 0.10)';
+  ctx.fillStyle = disabled ? 'rgba(255, 255, 255, 0.04)' : hot ? 'rgba(90, 160, 255, 0.42)' : primary ? 'rgba(90, 160, 255, 0.28)' : 'rgba(255, 255, 255, 0.10)';
   ctx.fill();
-  ctx.strokeStyle = hot ? 'rgba(255, 255, 255, 0.85)' : primary ? 'rgba(90, 160, 255, 0.8)' : 'rgba(255, 255, 255, 0.16)';
+  ctx.strokeStyle = hot ? '#5aa0ff' : primary ? 'rgba(90, 160, 255, 0.8)' : 'rgba(255, 255, 255, 0.16)';
   ctx.lineWidth = hot ? 4 : 2;
   ctx.stroke();
 }
@@ -350,9 +350,9 @@ export class XRPanel {
         const { option } = r;
         roundRect(ctx, r.x, r.y, r.w, r.h, 14);
         const hot = option.id === hovered && !option.disabled;
-        ctx.fillStyle = hot ? 'rgba(255, 255, 255, 0.24)' : option.selected ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.05)';
+        ctx.fillStyle = hot ? 'rgba(90, 160, 255, 0.42)' : option.selected ? 'rgba(90, 160, 255, 0.28)' : 'rgba(255, 255, 255, 0.05)';
         ctx.fill();
-        ctx.strokeStyle = hot || option.selected ? 'rgba(255, 255, 255, 0.6)' : 'rgba(255, 255, 255, 0.12)';
+        ctx.strokeStyle = hot ? 'rgba(90, 160, 255, 0.9)' : option.selected ? 'rgba(90, 160, 255, 0.7)' : 'rgba(255, 255, 255, 0.12)';
         ctx.lineWidth = hot ? 4 : 2;
         ctx.stroke();
         ctx.globalAlpha = option.disabled ? 0.4 : 1;

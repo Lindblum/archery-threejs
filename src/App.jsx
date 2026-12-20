@@ -161,7 +161,7 @@ export default function App() {
   const [settings, setSettings] = useState(loadSettings);
   // (development only, for screenshots: ?menu=controls opens Options at that group)
   const testMenu = import.meta.env.DEV ? new URLSearchParams(location.search).get('menu') : null;
-  const [open, setOpen] = useState(Boolean(testMenu));
+  const [open, setOpen] = useState(true); // (Options open as the page starts, its button lit: threejs-ui)
   const [groups, setGroups] = useState(testMenu ? [testMenu] : []);
   const [dropdowns, setDropdowns] = useState([]);
   const [clearArmed, setClearArmed] = useState(false);
