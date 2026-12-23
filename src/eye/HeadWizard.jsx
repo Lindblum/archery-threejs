@@ -1,4 +1,4 @@
-// Controls → Calibrate Head Tracking: the whole window, as Calibrate Head Aiming's, with the camera's
+// Controls → Calibrate Head Tracking: the whole window, as Calibrate Head Turning's, with the camera's
 // picture and a 3D map (headMap.js) of the display, the camera, home, the reach and the head.
 //
 // The steps: sit as you'll play and hold still (home: the head's mean place over a steady second);
@@ -9,9 +9,9 @@
 // skipped (its usual is kept). Then the result: each reach, whether an axis was turned round, and the
 // head's offset live by the new calibration. Apply keeps it for this camera (head.js).
 // Set Head Position (R3, or a right click on the camera's picture) makes where the head is now home,
-// kept at once (the last leans kept with it), and your head position for Calibrate Head Aiming too
+// kept at once (the last leans kept with it), and your head position for Calibrate Head Turning too
 // (position.js: the dashed oval on the picture, solid when you're back in it).
-// The display's size and the camera's place on it are Calibrate Head Aiming's (display.js), set here
+// The display's size and the camera's place on it are Calibrate Head Turning's (display.js), set here
 // too: by the fields, or on the map (drag the camera, or an edge). Window takes its view from them.
 // The map shows the game camera's frustum, in Move or Window (switched here too, with Motion
 // Multiplier and Window Depth), to see what a lean does.
@@ -101,7 +101,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
     onCancel();
   };
   // Set Head Position: home where the head is now (on the result, the new calibration's; else kept at
-  // once, the last leans with it, or the usual), and your head position for Head Aiming too
+  // once, the last leans with it, or the usual), and your head position for Head Turning too
   const seatRef = useRef({ camera: null, seat: null });
   const setHeadPosition = () => {
     const p = head.current.place;
@@ -115,7 +115,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
   const actions = useRef({});
   actions.current = { start, use, cancel, setHeadPosition, phase, face, result, mine: open === 'head' };
 
-  // the map (as Calibrate Head Aiming's): a drag turns it about the display's middle, or drags the camera or an edge it starts on
+  // the map (as Calibrate Head Turning's): a drag turns it about the display's middle, or drags the camera or an edge it starts on
   const drag = useRef(null);
   const hover = useRef(null);
   const at = (e) => {
@@ -264,7 +264,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
         pane.style.aspectRatio = String(aspect);
       }
       const check = headCheck(latest);
-      // (the dashed oval: your head position, as Calibrate Head Aiming's; else home)
+      // (the dashed oval: your head position, as Calibrate Head Turning's; else home)
       if (seatRef.current.camera !== tracker.deviceId) seatRef.current = { camera: tracker.deviceId, seat: loadSeat(tracker.deviceId) };
       const seat = seatRef.current.seat;
       drawPreview(preview.current, tracker, latest, {
@@ -326,7 +326,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
       setProgress(Math.min(1, s.still / HOME_S));
       if (s.still < HOME_S) return;
       s.home = [0, 1, 2].map((k) => s.samples.reduce((sum, p) => sum + p[k], 0) / s.samples.length);
-      // (home is your head position too, Calibrate Head Aiming's: one place for both)
+      // (home is your head position too, Calibrate Head Turning's: one place for both)
       const seat = saveSeat(tracker.deviceId, tracker.latest, tracker.fov, headOutline(tracker.latest, tracker.video.videoWidth, tracker.video.videoHeight, displayRef.current.fov), [...s.home]);
       if (seat) seatRef.current = { camera: tracker.deviceId, seat };
       next(s);
@@ -526,7 +526,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
               )}
             </div>
           </Section>
-          <Section id="aim" open={open} onOpen={onOpen} icon="eyeOn" label="Head Aiming" title="The view turns toward where your face points: its settings and calibration" />
+          <Section id="aim" open={open} onOpen={onOpen} icon="eyeOn" label="Head Turning" title="The view turns toward where your face points: its settings and calibration" />
         </div>
         {message && <p className="note error">{message}</p>}
         <div className="card-buttons">

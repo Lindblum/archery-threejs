@@ -1,11 +1,11 @@
-// Controls → Calibrate Head Aiming: the whole window, a red dot travelling round it. The player
+// Controls → Calibrate Head Turning: the whole window, a red dot travelling round it. The player
 // follows it with their eyes; at each stop the tracker's features are sampled while the dot
 // shrinks, and it turns green when it has enough (a stop where the eyes can't be seen is tried
 // again). Then the mapping is made (calibration.js) and shown: each point, where the mapping
 // guesses it. Use it, redo it, or cancel. Before and after the dots, a live dot shows where you look,
 // over everything, the card included: by the new mapping, else this camera's saved one, else a guess.
 // Beside the steps, the camera's picture and the 3D awareness map (awarenessMap.js): the display,
-// the camera, the head, the eyes and their sight lines as Head Aiming sees them. The display's size and the
+// the camera, the head, the eyes and their sight lines as Head Turning sees them. The display's size and the
 // camera's place on it are set by the fields beneath, or on the map: drag the camera, or an edge.
 // Beneath those, Turn Multiplier and Path Smoothing (the same settings as Options → Controls): Smoothing
 // shows at once in the live blue dot.
@@ -277,7 +277,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
       const text = !check
         ? null
         : a.phase === 'points'
-          ? check.ok ? null : `${movesText(check)}: Head Aiming can't track you well there`
+          ? check.ok ? null : `${movesText(check)}: Head Turning can't track you well there`
           : movesText(check) ?? (zone ? `Ready (${zone.toLowerCase()} for your last calibration)` : from);
       // (how far the face is, as the tracker makes it, for Camera Field of View's label)
       const distance = latest?.face ? Math.round(-headPlace(latest.features)[2]) : null;
@@ -446,7 +446,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
               <CameraSettings display={display} setDisplay={setDisplay} canSetHead={face} onSetHead={setSeat} distance={place.distance} gameFov={gameFov} headMode={headMode} onSetting={onSetting} />
             </Section>
             <Section id="head" open={open} onOpen={onOpen} icon="headOn" label="Head Tracking" title="The in-game camera follows your head: its mode, settings and calibration" />
-            <Section id="aim" open={open} onOpen={onOpen} icon="eyeOn" label="Head Aiming" value={phase === 'result' ? quality : previous ? 'Calibrated' : 'Not Yet'} title="The view turns toward where your face points: its settings and calibration">
+            <Section id="aim" open={open} onOpen={onOpen} icon="eyeOn" label="Head Turning" value={phase === 'result' ? quality : previous ? 'Calibrated' : 'Not Yet'} title="The view turns toward where your face points: its settings and calibration">
               <div className="eye-display">
                 <div className="eye-row">
                   <SliderField
@@ -470,11 +470,11 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
               {phase === 'intro' ? (
                 <>
                   <p className="note">
-                    Head Aiming works uncalibrated, from Camera Settings; calibrating makes it more exact. Sit as you'll play until the ring on the
+                    Head Turning works uncalibrated, from Camera Settings; calibrating makes it more exact. Sit as you'll play until the ring on the
                     camera's picture turns green, press Start, then point your face (not your eyes) at the centre of each red dot till it turns green.{' '}
                     {CALIBRATION_POINTS.length} dots, about 10 s, at the window size you'll play at.
                   </p>
-                  <p className="note">The blue dot is where Head Aiming thinks your face points{previous ? '' : ' (a hollow ring: uncalibrated)'}.</p>
+                  <p className="note">The blue dot is where Head Turning thinks your face points{previous ? '' : ' (a hollow ring: uncalibrated)'}.</p>
                 </>
               ) : (
                 <p className="note">
@@ -484,9 +484,9 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
               )}
               <div className="card-buttons">
                 {phase === 'intro' ? (
-                  <button className={`menu-btn${place.ready ? ' primary' : ''}`} disabled={!face} onClick={start} title={place.ready ? undefined : "Head Aiming can't track you well where you are: the calibration may be less exact"}>
+                  <button className={`menu-btn${place.ready ? ' primary' : ''}`} disabled={!face} onClick={start} title={place.ready ? undefined : "Head Turning can't track you well where you are: the calibration may be less exact"}>
                     <Icon name="calStart" />
-                    Calibrate Head Aiming
+                    Calibrate Head Turning
                   </button>
                 ) : (
                   <>

@@ -113,7 +113,7 @@ function loadSettings() {
   if (out.eyeMode === 'crosshair') out.eyeMode = 'steer'; // (Crosshair is gone: the eyes only turn the view)
   if (saved.headTrack !== undefined && saved.headMode === undefined) out.headMode = saved.headTrack ? 'move' : 'off'; // (Head Tracking was a switch)
   delete out.headTrack;
-  if (saved.eyeTrack === false) out.eyeMode = 'off'; // (Eye Tracking's switch is gone: Head Aiming's Off is it)
+  if (saved.eyeTrack === false) out.eyeMode = 'off'; // (Eye Tracking's switch is gone: Head Turning's Off is it)
   delete out.eyeTrack;
   if (XR_VIEWS.includes(out.view)) out.view = 'normal'; // (XR is entered by a press, not on load)
   for (const [k, spec] of Object.entries(SLIDERS)) out[k] = snapToSlider(spec, saved[k]);
@@ -333,8 +333,8 @@ export default function App() {
   useEffect(() => {
     if (import.meta.env.DEV && wizard && !settings.camera && cameras[0]) set({ camera: cameras[0].deviceId });
   }, [wizard, cameras, settings.camera]);
-  // the eye tracker: on while calibrating, or while Head Aiming is on with a calibration for the camera
-  // (one made before Head Aiming followed the head is set aside: it needs doing again)
+  // the eye tracker: on while calibrating, or while Head Turning is on with a calibration for the camera
+  // (one made before Head Turning followed the head is set aside: it needs doing again)
   const calibration = usableCalibration(calibrations[settings.camera]) ? calibrations[settings.camera] : null;
   const eyeOn = Boolean(settings.camera) && !inXR && (wizard || settings.eyeMode !== 'off');
   // (and while Head Tracking is on: it needs no calibration, only the face's place)
@@ -348,7 +348,7 @@ export default function App() {
   useEffect(() => () => tracker.stop(), [tracker]);
   // the camera tracking's guide (Game.js drawTrackGuide): with the head out of the picture, or near its
   // edge, for a moment, the way back toward home: Head Tracking's home, else your head position, else
-  // the last Head Aiming calibration's head, else the picture's middle (the direction by the head's
+  // the last Head Turning calibration's head, else the picture's middle (the direction by the head's
   // calibrated axes, so it's the way you move)
   const guideOn = trackerOn && !anyWizard;
   const guideCal = useRef(headCal);
@@ -628,7 +628,7 @@ export default function App() {
         e.preventDefault();
         openCalibration('head');
       } else if (e.code === 'KeyC' && !inXR && settings.camera) {
-        // C: Calibrate Head Aiming
+        // C: Calibrate Head Turning
         e.preventDefault();
         openCalibration('aim');
       } else if (e.code === 'KeyP' && cardNav.tertiary && !open) {
@@ -720,7 +720,7 @@ export default function App() {
           }}
         />
       )}
-      {!anyWizard && trackerStatus === 'error' && trackerOn && <p className="toast">{eyeOn ? 'Head Aiming' : 'Head Tracking'}: {tracker.error}</p>}
+      {!anyWizard && trackerStatus === 'error' && trackerOn && <p className="toast">{eyeOn ? 'Head Turning' : 'Head Tracking'}: {tracker.error}</p>}
       {cameraProblem && open && <p className="toast">Camera: {cameraProblem}</p>}
       {xrProblem && open && <p className="toast">XR: {xrProblem}</p>}
     </div>

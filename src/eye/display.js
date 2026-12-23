@@ -1,4 +1,4 @@
-// The display Head Aiming looks at, as the player describes it in Calibrate Head Aiming: its size, and where
+// The display Head Turning looks at, as the player describes it in Calibrate Head Turning: its size, and where
 // the camera sits on it. Kept in localStorage (one display: the one the camera is on).
 //
 // In the camera's own space (cm; the camera at the origin looking along -z, y up, x to the player's

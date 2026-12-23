@@ -1,8 +1,8 @@
 // The Camera Tracking Calibration panel's shared parts. One panel holds every camera feature's
 // calibration: the camera's picture and a 3D map at the top, then sections that open one at a time:
 // Camera Settings (the display, the camera's place and turn, the fields of view, Set Head Position:
-// the same for every feature), then Head Tracking and Head Aiming, each with its own
-// settings and its calibration. Opening Head Tracking or Head Aiming shows its own map and steps
+// the same for every feature), then Head Tracking and Head Turning, each with its own
+// settings and its calibration. Opening Head Tracking or Head Turning shows its own map and steps
 // (HeadWizard.jsx, EyeWizard.jsx draw the panel, each with these parts); the map's view is kept
 // between them.
 

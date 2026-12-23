@@ -53,13 +53,13 @@ Results and top scores record the aim assists used.
 
 ## Aim assists (Options → Controls)
 
-- **Gyro Aiming** (Off / While Drawn / Always): read over WebHID (Chrome-based browsers): DualShock 4,
+- **Gyro Turning** (Off / While Drawn / Always): read over WebHID (Chrome-based browsers): DualShock 4,
   DualSense, Switch Pro, Joy-Cons. Rest bias is removed automatically.
 - **Camera**: the webcam for the features below. **Camera Tracking Calibration** is one panel for all of
   them: the camera's picture and a 3D map, then sections: **Camera Settings** (display size, camera place
   and angle, fields of view, **Set Head Position** (R3), the home they share), **Head Tracking** (H),
-  **Head Aiming** (C), each with its finer settings and calibration.
-- **Head Aiming**: the view turns toward where your face points; the arrow still flies where the bow
+  **Head Turning** (C), each with its finer settings and calibration.
+- **Head Turning**: the view turns toward where your face points; the arrow still flies where the bow
   points. A 5-dot calibration fits the head's facing (the eyes are ignored).
 - **Head Tracking**: **Move** (the game camera follows your head, × Motion Multiplier) or **Window** (the
   browser acts as a window into the world, Window Depth placing it).

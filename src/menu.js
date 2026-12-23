@@ -5,7 +5,7 @@
 // act when pressed.
 //
 // Controls differs from the other projects' (a group with no settings): it has the gamepad and
-// aim settings first, Gyro Aiming, Head Aiming and Head Tracking each a submenu of their own (one
+// aim settings first, Gyro Turning, Head Turning and Head Tracking each a submenu of their own (one
 // open at a time), then the shared drawing of the input last touched. In XR the
 // aiming settings (the mouse's, the gyro's, the eyes') are disabled: the bow is aimed by hand.
 
@@ -84,10 +84,10 @@ export function availableViews(env) {
   return VIEWS.filter((view) => (SCREEN_STEREO_VIEWS.includes(view) ? !env.headset : view === 'normal' || (view === 'hmd' && env.xr)));
 }
 
-/** Controls → Gyro Aiming and Head Aiming, in list order. */
+/** Controls → Gyro Turning and Head Turning, in list order. */
 export const GYRO_MODES = ['off', 'drawn', 'always'];
 const GYRO_LABELS = { off: 'Off', drawn: 'While Drawn', always: 'Always' };
-/** Head Aiming: off, or on (the view turns toward where your face points; the arrow still flies where the bow points). */
+/** Head Turning: off, or on (the view turns toward where your face points; the arrow still flies where the bow points). */
 // (Always keeps its old id, 'steer', so a saved On stays on)
 export const EYE_MODES = ['off', 'drawn', 'steer'];
 const EYE_LABELS = { off: 'Off', drawn: 'While Drawn', steer: 'Always' };
@@ -217,7 +217,7 @@ export function menuItems(state, env) {
         'aimSensitivity',
         'invertY',
         'gyroMode',
-        'gyroSensitivity', // (Find Gyro Controller hidden: the pads have been found without it; 'findGyro' still works)
+        'gyroSensitivity', // (Gyro Controller hidden: the pads have been found without it; 'findGyro' still works)
         'camera',
         // (the camera's features, each turned on by itself; their calibrations and finer settings in one panel)
         'calibrate',
@@ -240,7 +240,7 @@ function settingsById(state, env) {
   const cameras = (env.cameras ?? []).filter((c) => c.deviceId);
   const currentPad = state.gamepad === 'auto' ? null : pads.find((p) => p.id === state.gamepad);
   const camera = cameras.findIndex((c) => c.deviceId === state.camera);
-  // the camera's two uses, each turned on by itself: Eye Tracking (then its calibration and Head Aiming) and Head Tracking
+  // the camera's two uses, each turned on by itself: Eye Tracking (then its calibration and Head Turning) and Head Tracking
   const headCamera = camera >= 0;
   const headTracking = headCamera && state.headMode !== 'off' && Boolean(state.headMode);
   const eye = { ...(env.eye ?? {}), calibrated: camera >= 0 && Boolean(env.eye?.calibrated) };
@@ -299,32 +299,34 @@ function settingsById(state, env) {
     { id: 'invertY', label: `Invert Look Y: ${onOff(state.invertY)}`, icon: 'crosshair', title: 'Up on the mouse or right stick looks down' },
     {
       id: 'gyroMode',
-      label: `Gyro Aiming: ${gyro.name ? GYRO_LABELS[state.gyroMode] : 'No Gyro Found'}`,
-      icon: state.gyroMode !== 'off' && gyro.name ? 'gyroOn' : 'gyroOff',
-      disabled: !gyro.name,
-      dropdown: gyro.name ? dropdown(state, 'gyroMode', GYRO_MODES.map((m) => ({ value: m, label: GYRO_LABELS[m], icon: m === 'off' ? 'gyroOff' : 'gyroOn' })), state.gyroMode) : undefined,
+      label: `Gyro Turning: ${GYRO_LABELS[state.gyroMode]}`,
+      icon: state.gyroMode !== 'off' ? 'gyroOn' : 'gyroOff',
+      disabled: !gyro.supported, // (on first, then Gyro Controller and Gyro Sensitivity)
+      dropdown: gyro.supported ? dropdown(state, 'gyroMode', GYRO_MODES.map((m) => ({ value: m, label: GYRO_LABELS[m], icon: m === 'off' ? 'gyroOff' : 'gyroOn' })), state.gyroMode) : undefined,
       title: gyro.name
         ? "Turn the controller to aim: While Drawn, only with the bow drawn (L2 held); Always, all the time"
         : gyro.supported
-          ? 'No gyro found in a gamepad (a PlayStation, PS4-style or Switch Pro controller; not one in Xbox mode)'
+          ? 'No gyro found yet: turn this on, then Gyro Controller picks the gamepad (a PlayStation, PS4-style or Switch Pro controller; not one in Xbox mode)'
           : "This browser can't read a gamepad's gyro (it needs WebHID: Chrome or Edge on a computer)",
     },
     {
       id: 'findGyro',
-      label: gyro.name ? `Gyro Controller: ${gyro.name}` : gyro.status ? `Find Gyro Controller: ${gyro.status}` : 'Find Gyro Controller',
+      label: gyro.name ? `Gyro Controller: ${gyro.name}` : gyro.status ? `Gyro Controller: ${gyro.status}` : 'Gyro Controller',
       icon: 'gyroOn',
-      disabled: !gyro.supported,
-      title: gyro.supported
-        ? "Browsers don't pass a gamepad's gyro on: pick the controller here (PlayStation 4 or 5, Switch Pro) to read it directly"
-        : "This browser can't read a gamepad's gyro (it needs WebHID: Chrome or Edge on a computer)",
+      disabled: !gyro.supported || state.gyroMode === 'off',
+      title: state.gyroMode === 'off' && gyro.supported
+        ? 'Turn Gyro Turning on first'
+        : gyro.supported
+          ? "Browsers don't pass a gamepad's gyro on: pick the controller here (PlayStation 4 or 5, Switch Pro) to read it directly"
+          : "This browser can't read a gamepad's gyro (it needs WebHID: Chrome or Edge on a computer)",
     },
     {
       id: 'gyroSensitivity',
       label: `Gyro Sensitivity: ${percent(state.gyroSensitivity)}`,
       icon: 'gyroOn',
       slider: { ...GYRO_SENSITIVITY, value: state.gyroSensitivity },
-      disabled: !gyro.name,
-      title: gyro.name ? 'How far the view turns for a turn of the controller (100%: as far)' : 'No gyro found in a gamepad',
+      disabled: !gyro.name || state.gyroMode === 'off',
+      title: state.gyroMode === 'off' ? 'Turn Gyro Turning on first' : gyro.name ? 'How far the view turns for a turn of the controller (100%: as far)' : 'No gyro found in a gamepad',
     },
     {
       id: 'camera',
@@ -342,7 +344,7 @@ function settingsById(state, env) {
         ],
         camera >= 0 ? state.camera : '',
       ),
-      title: env.cameraError ?? 'The webcam facing you, for Head Aiming and Head Tracking (choosing one asks to use it; each is turned on below)',
+      title: env.cameraError ?? 'The webcam facing you, for Head Turning and Head Tracking (choosing one asks to use it; each is turned on below)',
     },
     {
       id: 'calibrate',
@@ -351,16 +353,16 @@ function settingsById(state, env) {
       disabled: camera < 0,
       title: camera < 0
         ? 'Choose a Camera first'
-        : 'One panel for the camera: your display and the camera on it, then Head Tracking and Head Aiming, each with its settings and calibration. Keys: H opens it at Head Tracking, C at Head Aiming',
+        : 'One panel for the camera: your display and the camera on it, then Head Tracking and Head Turning, each with its settings and calibration. Keys: H opens it at Head Tracking, C at Head Turning',
     },
     {
       id: 'eyeMode',
-      label: `Head Aiming: ${EYE_LABELS[eyeAiming ? state.eyeMode : 'off'] ?? 'Off'}`,
+      label: `Head Turning: ${EYE_LABELS[eyeAiming ? state.eyeMode : 'off'] ?? 'Off'}`,
       icon: eyeAiming ? 'eyeOn' : 'eyeOff',
       disabled: camera < 0,
       dropdown: camera >= 0 ? dropdown(state, 'eyeMode', EYE_MODES.map((m) => ({ value: m, label: EYE_LABELS[m], icon: m === 'off' ? 'eyeOff' : 'eyeOn' })), eyeAiming ? state.eyeMode : 'off') : undefined,
       title: camera >= 0
-        ? 'Like a gyro: the view turns toward where your face points, bringing it to the middle. While Drawn, only with the bow drawn; Always, all the time. The arrow still flies where the bow points. It works uncalibrated, from your display and camera settings; Calibrate Head Aiming makes it more exact'
+        ? 'Like a gyro: the view turns toward where your face points, bringing it to the middle. While Drawn, only with the bow drawn; Always, all the time. The arrow still flies where the bow points. It works uncalibrated, from your display and camera settings; Calibrate Head Turning makes it more exact'
         : 'Choose a Camera first',
     },
     {
@@ -369,7 +371,7 @@ function settingsById(state, env) {
       icon: 'eyeOn',
       slider: { ...EYE_SENSITIVITY, value: state.eyeSensitivity },
       disabled: !eye.calibrated,
-      title: eye.calibrated ? 'How fast the view turns toward where your face points (more: quicker). How steadily the blue ring follows your face is Path Smoothing' : 'Calibrate Head Aiming first',
+      title: eye.calibrated ? 'How fast the view turns toward where your face points (more: quicker). How steadily the blue ring follows your face is Path Smoothing' : 'Calibrate Head Turning first',
     },
     {
       id: 'eyeSmoothing',
@@ -377,7 +379,7 @@ function settingsById(state, env) {
       icon: 'smoothing',
       slider: { ...EYE_SMOOTHING, value: state.eyeSmoothing },
       disabled: !eye.calibrated,
-      title: eye.calibrated ? 'How steadily the blue ring (where your face points) follows it: more, steadier but slower to catch up; less, quicker but jittery. It steers the view, so a steadier ring turns it more smoothly' : 'Calibrate Head Aiming first',
+      title: eye.calibrated ? 'How steadily the blue ring (where your face points) follows it: more, steadier but slower to catch up; less, quicker but jittery. It steers the view, so a steadier ring turns it more smoothly' : 'Calibrate Head Turning first',
     },
     {
       id: 'headMode',
@@ -596,11 +598,11 @@ function labelSets(env) {
                 if (item.slider) sliderNames.add(splitLabel(item.label).name);
               }
           }
-  labels.add('Find Gyro Controller: Not Found');
-  labels.add('Find Gyro Controller: No Gyro in It');
+  labels.add('Gyro Controller: Not Found');
+  labels.add('Gyro Controller: No Gyro in It');
   labels.add('Gyro Controller: PS4-Style Controller');
   for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
-  for (const name of ['Gyro Aiming', 'Head Aiming', 'Head Tracking']) labels.add(name);
+  for (const name of ['Gyro Turning', 'Head Turning', 'Head Tracking']) labels.add(name);
   for (const c of COURSES) labels.add(`Course: ${c.name}`);
   return { labels: [...labels], sliderNames: [...sliderNames] };
 }
