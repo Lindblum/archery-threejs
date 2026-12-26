@@ -1,7 +1,7 @@
 # Archery
 
 Archery in the browser ([three.js](https://threejs.org), React, Vite). Practise on the open range, or pick
-one of five timed courses (Options → Game → Course); each keeps its top scores on this device, the best shown at the foot of Options. Also a
+one of four timed courses (Options → Game → Course); each keeps its top scores on this device, the best shown in Options → Top Scores. Also a
 test bed for gyro aim, webcam face aiming and head tracking (MediaPipe's
 [face landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker)). The menu is shared
 with the other three.js projects (`../threejs-ui/README.md`).
@@ -24,7 +24,7 @@ npm run preview    # http://localhost:5278
 | Draw, pull, loose | Hold left button, let go | Hold, lift | Hold L2, hold R2, let go of R2 |
 | Let the bow down | Right button | Add a second finger | Let go of L2 |
 | Recentre gyro / face / head | Right button (bow down) | — | R3 |
-| Options | Enter / Esc | The gear | Start |
+| Options | Enter / Esc | The gear | Start (B: back a level, then out) |
 
 Full draw takes about a second (arrows leave at 82 m/s); held past 3.5 s the aim wanders. Accessibility has
 **Sight Pins** (10–50 m) and **Show Arrow Path**.
@@ -34,7 +34,7 @@ Full draw takes about a second (arrows leave at 82 m/s); held past 3.5 s the aim
 Options → Display → View Mode → **XR: HMD Stereo** (or the headset button). The bow is in your left hand
 (**Handedness** swaps them); hold the right trigger or grip at the string to nock and draw (about 55 cm is
 full draw), let go to loose. The left stick walks (**XR Movement: Teleport** throws an arc instead), the right
-turns (**XR Turning**: Smooth or Snap). B / Y opens Options; a grip carries a panel. Gyro, face and head
+turns (**XR Turning**: Smooth or Snap). B / Y opens Options; a grip carries a panel. The gauge beside Options opens Performance. Gyro, face and head
 settings are disabled in XR.
 
 ## Courses and scoring
@@ -46,7 +46,6 @@ settings are disabled in XR.
 | Woodland Trail | 3:00 | 12 | A 160 m trail; trees stop arrows. |
 | Hedge Garden | 2:30 | 11 | Hedged rooms, each seen through its gap. |
 | Watchtower | 2:00 | 12 | A deck 7 m up, targets all round. |
-| Long Alley | 1:30 | 9 | A 125 m walled lane with side bays. |
 
 A target scores once: ring (1–10) × (1 + distance ÷ 25 m), plus 5 a second left for clearing them all.
 Results and top scores record the aim assists used.
@@ -66,12 +65,15 @@ Results and top scores record the aim assists used.
 
 ## Files
 
-- `src/game/`: `Game.js` (loop, player, bow, round, overlay), `world.js`, `course.js`, `bow.js`, `arrows.js`,
+- `src/game/`: `Game.js` (loop, player, bow, round, overlay), `world.js`, `skies.js`, `course.js`, `bow.js`, `arrows.js`,
   `input.js`, `gyro.js`, `leaderboard.js`, `xr.js`, `xrPanel.js`.
 - `src/eye/`: `tracker.js`, `calibration.js`, `display.js`, `position.js`, `head.js`, the maps
   (`awarenessMap.js`, `headMap.js`) and wizards (`EyeWizard.jsx`, `HeadWizard.jsx`).
+- `src/perf.js`: the Performance panel's figures (threejs-ui's, copied unchanged); the gauge button opens it, without pausing.
 - `src/Hud.jsx`, `menu.js`, `Icon.jsx`, `styles.css`, `sound.js`: the shared menu shell; `controlsGuide.js`
   (threejs-ui's), `controls.js` (this game's bindings).
 - `public/models/face_landmarker.task`: MediaPipe's model (its WebAssembly served as `mediapipe/`).
+- `public/img/`: the skyboxes, listed with their light in `src/game/skies.js`. All but `space.jpg` are
+  free-licensed from [freestylized.com](https://freestylized.com).
 
 Dev URLs: `?test=draw&pull=0.7`, `?test=done`, `?menu=controls`, `?wizard`.

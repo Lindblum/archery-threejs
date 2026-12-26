@@ -1,5 +1,5 @@
 // Options menu model (threejs-ui: one template, two renderers: Hud.jsx windowed, game/xrPanel.js
-// in XR): the groups Game, Controls, Display and Accessibility, each opening a
+// in XR): the groups Game, Top Scores, Controls, Display, Accessibility and About, each opening a
 // list of setting buttons beneath it, each "Name: Value". A dropdown opens a list of choices
 // beneath it (a chevron on its right); a slider sets a value along its track; the rest toggle or
 // act when pressed.
@@ -9,9 +9,11 @@
 // open at a time), then the shared drawing of the input last touched. In XR the
 // aiming settings (the mouse's, the gyro's, the eyes') are disabled: the bow is aimed by hand.
 
+import { ABOUT_LINKS, aboutRows } from './about.js';
 import { INPUT_NAMES, controlsGuide } from './controlsGuide.js';
 import { controlsFor } from './controls.js';
 import { COURSES, PRACTICE, courseById } from './game/course.js';
+import { SKIES, skyById } from './game/skies.js';
 
 export const MENU_TITLE = 'Archery';
 
@@ -40,9 +42,6 @@ export function viewPanel(inXR) {
 export const BACKGROUNDS = ['solid', 'skybox', 'passthrough'];
 const BACKGROUND_LABELS = { solid: 'Solid', skybox: 'Skybox', passthrough: 'Passthrough (XR Only)' };
 export const SOLID_BACKGROUND = '#242424';
-/** Display → Skybox (with Background: Skybox): the stars (the projects' shared skybox, a night on the range) or a day sky. */
-export const SKYBOXES = ['stars', 'day'];
-const SKYBOX_LABELS = { stars: 'Stars', day: 'Day Sky' };
 /** A colour picker's id: "color:<id>=<#rrggbb>". */
 export const COLOR_PREFIX = 'color:';
 export const colorId = (id, value) => `${COLOR_PREFIX}${id}=${value}`;
@@ -64,7 +63,7 @@ const VIEW_LABELS = {
   phoneAR: 'XR: Phone AR',
   phoneViewer: 'XR: Phone Viewer',
 };
-const VIEW_ICONS = { normal: 'monitor', sbs: 'monitorSbs', sbsFull: 'monitorSbsFull', hmd: 'vr', phoneAR: 'phone', phoneViewer: 'phoneViewer' };
+export const VIEW_ICONS = { normal: 'monitor', sbs: 'monitorSbs', sbsFull: 'monitorSbsFull', hmd: 'vr', phoneAR: 'phone', phoneViewer: 'phoneViewer' };
 const NO_PHONE_XR = "Not in this game: it's played in a headset";
 const NO_HEADSET = 'Needs a WebXR headset (its browser, or a PC browser with a headset connected)';
 const NOT_IN_XR = 'Not used in XR: you aim the bow with your hands';
@@ -101,8 +100,8 @@ export function splitLabel(label) {
 export const PICK_PREFIX = 'pick:';
 
 /** Controls → Aim Sensitivity (mouse and right stick) and Gyro Sensitivity: a multiplier. */
-export const AIM_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.05, default: 1 });
-export const GYRO_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.25, default: 1 });
+export const AIM_SENSITIVITY = Object.freeze({ min: 0.25, max: 2, step: 0.05, default: 1 });
+export const GYRO_SENSITIVITY = Object.freeze({ min: 0.25, max: 2, step: 0.25, default: 1 });
 /** Controls → Turn Multiplier: how fast the view turns toward where your face points (1: as it did). */
 export const EYE_SENSITIVITY = Object.freeze({ min: 0.05, max: 2, step: 0.05, default: 1 });
 /** Controls → Path Smoothing: how much the face's aim is steadied (more: steadier, slower to follow). */
@@ -195,7 +194,7 @@ export const ALLOW_CAMERAS = 'allow-cameras';
 const cameraName = (camera, i) => (camera.label || `Camera ${i + 1}`).replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i, '');
 
 /**
- * Items: the groups Game, Controls, Display and Accessibility. `env`: { views, input, gamepads:
+ * Items: the groups Game, Top Scores, Controls, Display, Accessibility and About. `env`: { views, input, gamepads:
  * [{ id }], gyro: { supported (WebHID), name (connected device, or null), status }, cameras:
  * [{ deviceId, label }], eye: { calibrated, error (px), status } }.
  */
@@ -210,7 +209,9 @@ export function menuItems(state, env) {
   const input = env.input ?? 'mk';
   const controlsOpen = state.groups.includes('controls');
   return [
-    group('game', 'Game', 'target', ['course', 'gatherArrows', 'clearBoard']),
+    group('game', 'Game', 'target', ['course', 'gatherArrows']),
+    // (each course's best round on this device, and a button to forget them)
+    ...(env.topScores ? [group('scores', 'Top Scores', 'trophy', [{ id: 'topScores', well: env.topScores }, 'clearBoard'])] : []),
     {
       ...group('controls', `Controls: ${INPUT_NAMES[input]}`, 'controls', [
         'gamepad',
@@ -227,8 +228,8 @@ export function menuItems(state, env) {
     },
     group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'gameFov', 'vsync', 'xrResolution']),
     group('accessibility', 'Accessibility', 'accessibility', ['handedness', 'turning', 'movement', 'sightPins', 'arrowPath', 'bowSway', 'volume', 'vibration', 'textSize', 'controllerGuide']),
-    // (at the foot: each course's best round on this device, read-only)
-    ...(env.topScores ? [{ id: 'topScores', well: env.topScores }] : []),
+    // (read-only; its text can be selected, to copy the version)
+    group('about', 'About', 'about', [{ id: 'about:well', well: aboutRows(MENU_TITLE), links: ABOUT_LINKS, selectable: true }]),
   ].map((item) => (item.id === 'controls' ? { ...item, group: { ...item.group, guide: controlsOpen ? controlsGuide(input, controlsFor(state.handedness)) : null } } : item));
 }
 
@@ -268,7 +269,7 @@ function settingsById(state, env) {
     },
     {
       id: 'clearBoard',
-      label: state.clearArmed ? 'Clear Top Scores: Press Again' : 'Clear Top Scores',
+      label: state.clearArmed ? 'Clear: Press Again' : 'Clear',
       icon: 'delete',
       title: 'Forget every score kept on this device',
     },
@@ -460,11 +461,11 @@ function settingsById(state, env) {
     },
     {
       id: 'skybox',
-      label: `Skybox: ${SKYBOX_LABELS[state.skybox] ?? SKYBOX_LABELS.stars}`,
+      label: `Skybox: ${skyById(state.skybox).label}`,
       icon: 'skybox',
       disabled: state.background !== 'skybox',
-      title: state.background === 'skybox' ? 'The sky: the stars (a night on the range) or a day sky' : 'Needs Background: Skybox',
-      dropdown: dropdown(state, 'skybox', SKYBOXES.map((k) => ({ value: k, label: SKYBOX_LABELS[k], icon: 'skybox' })), state.skybox),
+      title: state.background === 'skybox' ? 'The sky, and the light that goes with it' : 'Needs Background: Skybox',
+      dropdown: dropdown(state, 'skybox', SKIES.map((s) => ({ value: s.id, label: s.label, icon: 'skybox' })), skyById(state.skybox).id),
     },
     {
       id: 'solidColor',
@@ -589,7 +590,7 @@ function labelSets(env) {
             const state = {
               groups: [], dropdowns: [], sightPins: flag, clearArmed: flag, gamepad: flag ? 'Wireless Controller Pro' : 'auto', aimSensitivity: AIM_SENSITIVITY.max,
               invertY: flag, gyroMode, gyroSensitivity: GYRO_SENSITIVITY.max, camera: flag ? 'x' : '', eyeMode, eyeSensitivity: EYE_SENSITIVITY.max, eyeSmoothing: EYE_SMOOTHING.max, headMode: flag ? 'window' : 'move', headParallax: HEAD_PARALLAX.max, headWindow: HEAD_WINDOW.max, gameFov: GAME_FOV.max, view,
-              stereoDepth: STEREO_DEPTH.max, stereoConvergence: STEREO_CONVERGENCE.max, background, skybox: flag ? 'day' : 'stars', solidColor: '#ffffff', vsync: flag, xrResolution: 1, volume: 1, vibration: VIBRATION.max,
+              stereoDepth: STEREO_DEPTH.max, stereoConvergence: STEREO_CONVERGENCE.max, background, skybox: 'space', solidColor: '#ffffff', vsync: flag, xrResolution: 1, volume: 1, vibration: VIBRATION.max,
               textSize: TEXT_SIZE.max, controllerGuide: flag, handedness: flag ? 'left' : 'right', turning: flag ? 'snap' : 'smooth', arrowPath: flag, bowSway: BOW_SWAY.max, movement: flag ? 'teleport' : 'smooth',
             };
             for (const e of [env, { ...longEnv, inRound: flag }])
@@ -604,6 +605,7 @@ function labelSets(env) {
   for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
   for (const name of ['Gyro Turning', 'Head Turning', 'Head Tracking']) labels.add(name);
   for (const c of COURSES) labels.add(`Course: ${c.name}`);
+  for (const s of SKIES) labels.add(`Skybox: ${s.label}`);
   return { labels: [...labels], sliderNames: [...sliderNames] };
 }
 

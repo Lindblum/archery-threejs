@@ -22,6 +22,12 @@ export const CONTROLS = {
       { keys: ['Backspace'], action: 'Mouse over a menu: back a level' },
     ],
   },
+  touch: {
+    tap: 'Tap the ground: walk there',
+    hold: 'Hold: draw and pull back\n(longer: faster, straighter)\nLift: loose',
+    drag: 'Drag: turn and aim',
+    twoDrag: 'Two-finger drag: turn without drawing\n(a second finger lets the bow down)',
+  },
   pad: {
     L: 'Walk / strafe',
     L3: 'Press in: run (till the stick lets go)',
@@ -29,10 +35,10 @@ export const CONTROLS = {
     R: 'Turn and aim',
     LT: 'Hold: draw the bow\nLet go: let it down',
     RT: 'Drawn, hold: pull back\nLet go: loose',
-    A: 'Start a round / save a score\nIn Options: press',
-    B: 'In Options: back a level',
+    A: 'In Options, on a result: press',
+    B: 'In Options: back a level;\nat the top: close it',
     start: 'Options',
-    dpad: 'In Options: step;\n← / →: set a slider',
+    dpad: 'In Options, on a result: step;\n← / →: set a slider',
   },
   xr: xrControls('right'),
 };

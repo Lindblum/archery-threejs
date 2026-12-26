@@ -33,6 +33,7 @@ import calStartSvg from 'lineicons/assets/svgs/regular/play.svg?raw';
 import calApplySvg from 'lineicons/assets/svgs/regular/check.svg?raw';
 import calRedoSvg from 'lineicons/assets/svgs/regular/refresh-circle-1-clockwise.svg?raw';
 import calCancelSvg from 'lineicons/assets/svgs/regular/arrow-left.svg?raw';
+import mouse from 'lineicons/assets/svgs/regular/mouse-2.svg?raw';
 import bowSwaySvg from 'lineicons/assets/svgs/regular/hand-stop.svg?raw';
 
 // Lineicons ship with a fixed fill; recolour to follow the surrounding text.
@@ -123,6 +124,13 @@ const accessibility = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" f
 <path d="M6.25 9.6h11.5M12 9.6v4.3M9.1 18.7l2.9-4.8 2.9 4.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
 
+// About: an i in a circle (the circle as Accessibility's)
+const about = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<circle cx="12" cy="12" r="9.6" stroke="currentColor" stroke-width="1.5"/>
+<circle cx="12" cy="7.5" r="1" fill="currentColor"/>
+<path d="M12 11.1v5.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+</svg>`;
+
 // Text Size: a big A beside a small one (the same in every project)
 const textSize = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
 <path d="M2.75 19.25 8 4.75l5.25 14.5M4.6 14.25h6.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -210,7 +218,18 @@ const HAND = 'M8 13V6a1.5 1.5 0 0 1 3 0v5M11 10.5V4.5a1.5 1.5 0 0 1 3 0v6M14 10.
 const handRight = drawn(HAND);
 const handLeft = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path transform="translate(24 0) scale(-1 1)" d="${HAND}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
+// The Header Label's input icons (threejs-ui ICONS.md): the mouse (Lineicons), a finger tapping, the Controls group's
+// gamepad, and the two XR controllers, each a ring with its stick over a handle
+const inputTouch = drawn('M9.5 14.75V8.5a1.5 1.5 0 0 1 3 0v4.75l4.4.9a2 2 0 0 1 1.6 2.3l-.5 2.9a3 3 0 0 1-3 2.4h-2.6a3 3 0 0 1-2.4-1.2l-3.3-4.3a1.4 1.4 0 0 1 2.1-1.85ZM6.75 9.9a4.5 4.5 0 1 1 8.5 0');
+const inputXR = drawn(
+  'M10 7.25a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM6.25 7.25h.01M4.5 10.6l1.15 8.2a1.8 1.8 0 0 0 3.55-.5l-1-7.85M21.5 7.25a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM17.75 7.25h.01M19.5 10.6l-1.15 8.2a1.8 1.8 0 0 1-3.55-.5l1-7.85',
+);
+
 const ICONS = {
+  inputMouse: recolour(mouse),
+  inputTouch,
+  inputPad: controls,
+  inputXR,
   handRight,
   handLeft,
   arrowPathOn,
@@ -259,6 +278,7 @@ const ICONS = {
   dropdownOpen: recolour(chevronUp),
   check: recolour(check),
   accessibility,
+  about,
   controls,
   textSize,
   xrResolution,
@@ -276,6 +296,7 @@ const ICONS = {
   calCamera: recolour(calCameraSvg),
   calEye: recolour(calEyeSvg),
   calSpeed: recolour(calSpeedSvg),
+  load: recolour(calSpeedSvg), // (the Performance panel: LI gauge-1)
   calSmooth: recolour(calSmoothSvg),
   calMove: recolour(calMoveSvg),
   calWindow: recolour(calWindowSvg),

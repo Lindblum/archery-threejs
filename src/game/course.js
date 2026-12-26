@@ -11,7 +11,7 @@
 //   lane    the mown range: its stripes, the shooting line and the distance signs, and white lines
 //           round the shooting box behind it (the bounds), which the player can't step over
 //   banks   earth banks behind the targets: [{ x, z, rx, ry, rz }] (half ellipsoids)
-//   walls   boxes that stop the player and the arrows: [{ x, z, w (along x), d (along z), h, y (its foot), kind: 'hedge' | 'stone' | 'wood' }]
+//   walls   boxes that stop the player and the arrows: [{ x, z, w (along x), d (along z), h, y (its foot), kind: 'hedge' | 'wood' }]
 //   path    a trail through the woods: [[x, z], …], kept clear of trees; the player stays on it,
 //           within its white edges (PATH_WIDTH wide)
 //   tower   a raised deck the player stands on: { x, z, size, h }
@@ -227,59 +227,7 @@ const watchtower = {
   ],
 };
 
-// --- Long Alley: a narrow walled lane with side bays; the bays' targets show only close by ---
-
-const BAYS = [
-  { side: -1, z: -20 },
-  { side: 1, z: -38 },
-  { side: -1, z: -58 },
-  { side: 1, z: -76 },
-  { side: -1, z: -94 },
-  { side: 1, z: -104 },
-];
-const BAY_LEN = 8;
-const BAY_DEPTH = 8;
-const stone = (x, z, w, d, h = 3.2) => ({ x, z, w, d, h, kind: 'stone' });
-function alleyWalls() {
-  const walls = [stone(0, 6.5, 8, 1), stone(0, -124.5, 8, 1)];
-  for (const side of [-1, 1]) {
-    // the lane's wall on this side, broken where a bay opens
-    let from = 6;
-    for (const bay of BAYS.filter((b) => b.side === side).sort((a, b) => b.z - a.z)) {
-      walls.push(stone(side * 3.5, (from + bay.z) / 2, 1, from - bay.z));
-      from = bay.z - BAY_LEN;
-    }
-    walls.push(stone(side * 3.5, (from - 124) / 2, 1, from + 124));
-  }
-  for (const bay of BAYS) {
-    const outer = bay.side * (3 + BAY_DEPTH);
-    walls.push(stone(outer + bay.side * 0.5, bay.z - BAY_LEN / 2, 1, BAY_LEN + 2));
-    // its ends, from the lane's wall to the outer one, meeting them rather than running into them
-    // (overlapping walls share faces, which flicker)
-    const endX = bay.side * (4 + (BAY_DEPTH - 1) / 2);
-    walls.push(stone(endX, bay.z + 0.5, BAY_DEPTH - 1, 1));
-    walls.push(stone(endX, bay.z - BAY_LEN - 0.5, BAY_DEPTH - 1, 1));
-  }
-  return walls;
-}
-const alley = {
-  id: 'alley',
-  name: 'Long Alley',
-  blurb: 'A narrow lane between stone walls, its targets hidden in bays to either side. Quick: you have 90 seconds.',
-  seconds: 90,
-  start: { x: 0, z: 2, yaw: 0 },
-  bounds: { minX: -11, maxX: 11, minZ: -123.5, maxZ: 5.5 },
-  walls: alleyWalls(),
-  trees: { count: 260, minX: -100, maxX: 100, minZ: -190, maxZ: 60, keepOut: (x, z) => Math.abs(x) < 17 && z > -131 && z < 12 },
-  targets: [
-    ...BAYS.map((bay) => ({ at: [bay.side * (3 + BAY_DEPTH - 2), 0, bay.z - BAY_LEN + 2], face: [-bay.side * 1.5, bay.z + 2] })),
-    { at: [-1.6, 0, -32] },
-    { at: [0, 0, -84], move: { amp: 1.9, period: 3.2 } },
-    { at: [1.6, 2.5, -120] },
-  ],
-};
-
 /** The courses, Practice first. */
-export const COURSES = [practice, meadow, woodland, garden, watchtower, alley];
+export const COURSES = [practice, meadow, woodland, garden, watchtower];
 export const PRACTICE = 'practice';
 export const courseById = (id) => COURSES.find((c) => c.id === id) ?? practice;

@@ -15,7 +15,9 @@
 //
 // The panels (xrPanel.js): Options (B or Y opens and closes it; it stands where you look), with the
 // View panel's one button beneath it (the monitor: back to Normal), and the result
-// cards between rounds. A controller's trigger presses, drags a slider. A grip pointed at a panel
+// cards between rounds. Performance stands to the right of Options, and stays while you shoot (the left hand,
+// where the other projects dock it, holds the bow); it never pauses, nor takes the sticks.
+// A controller's trigger presses, drags a slider. A grip pointed at a panel
 // takes it: it follows that hand, whose stick pushes it away or reels it in (up / down) and rolls it
 // about the ray (left / right), as in xr-music-threejs; meanwhile that stick neither walks nor turns.
 // The round's clock and score sit on a label low in front of the chest, facing up at the eyes and
@@ -26,6 +28,8 @@ import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFa
 import { XRPanel } from './xrPanel.js';
 import { parseSlide, slideEndId } from '../menu.js';
 import { startCreak, wakeSound } from '../sound.js';
+import { getLastInput } from '../controlsGuide.js';
+import { drawHeaderLabel, headerIcons } from '../headerLabel.js';
 
 export const XR_FULL_DRAW = 0.55; // m the string comes back, past the brace, at full draw
 const BRACE = 0.06; // (the string at rest, from the arrow's rest)
@@ -39,13 +43,17 @@ const TELEPORT_POINTS = 40;
 const MENU_DISTANCE = 0.65; // m before the eyes the Options panel stands
 const RAY_LENGTH = 3;
 const VIEW_GAP = 0.012; // m between Options and the View panel beneath it
+const PERF_GAP = 0.02; // m from Options' right edge to Performance...
+const PERF_TURN = -0.5; // ...and how far it turns in toward the eyes (radians)
+const PERF_ASIDE = 0.24; // m right of where you look, with Options closed
+const PANEL_TOP = 0.16; // m a panel's top edge stands above its anchor
 // a panel held by a grip (as xr-music-threejs's Grab.jsx)
 const STICK_DEADZONE = 0.2;
 const PUSH_RATE = 1.5; // per second at full tilt, this share of the held panel's distance from the hand...
 const PUSH_MIN = 0.25; // ...but never slower than at this distance (m)
 const REEL_MIN = 0.05; // m from the hand: reeled in no nearer
 const ROLL_RATE = Math.PI; // rad per second it rolls about the ray at full tilt
-// the label in front of the chest
+// the Header Label in XR, in front of the chest
 const LABEL_AHEAD = 0.3; // m before the head
 const LABEL_DOWN = 0.5; // m below the eyes
 const LABEL_FOLLOW = 4; // per second it swings round to the way the head faces
@@ -121,10 +129,15 @@ export class XRPlay {
     // the View panel: beneath Options, on its anchor (it goes where Options goes)
     this.view = { panel: new XRPanel(), anchor: this.menu.anchor, onSelect: null };
     this.menu.anchor.add(this.view.panel.group);
+    // Performance: at Options' right edge till a grip carries it off (`moved`); left open, it stays as Options closes
+    this.perf = { panel: new XRPanel(), anchor: new THREE.Group(), onSelect: null, placed: false, moved: false };
+    this.perf.anchor.add(this.perf.panel.group);
+    this.perf.anchor.visible = false;
+    this.rig.add(this.perf.anchor);
     this.textScale = 1;
 
     // the label in front of the chest: the round's clock and score
-    this.plaque = textPlane(0.2, 0.075, 512);
+    this.plaque = textPlane(0.234, 0.075, 600);
     this.plaque.mesh.visible = false;
     this.rig.add(this.plaque.mesh);
     this.plaqueText = '';
@@ -189,7 +202,7 @@ export class XRPlay {
     this.labelYaw = null;
     g.letDown();
     this.draw.holding = false;
-    this.menu.placed = this.card.placed = false;
+    this.menu.placed = this.card.placed = this.perf.placed = this.perf.moved = false;
     const p = g.player;
     this.rig.position.set(p.pos.x, p.pos.y, p.pos.z);
     this.rig.rotation.set(0, p.yaw, 0);
@@ -217,7 +230,7 @@ export class XRPlay {
     }
     for (const sprite of this.popups.values()) this.disposePopup(sprite);
     this.popups.clear();
-    this.menu.anchor.visible = this.card.anchor.visible = false;
+    this.menu.anchor.visible = this.card.anchor.visible = this.perf.anchor.visible = false;
     // the player where the head was, facing as it faced
     const head = g.camera.getWorldPosition(_v);
     const dir = g.camera.getWorldDirection(_w);
@@ -235,15 +248,17 @@ export class XRPlay {
   }
 
   /** The panels' models (menu.js panel shapes, or null to hide), their press handlers, the text size. */
-  setPanels({ menu, view, card, onMenu, onCard, textSize }) {
+  setPanels({ menu, view, performance, card, onMenu, onCard, textSize }) {
     this.menu.onSelect = onMenu;
     this.view.onSelect = onMenu;
+    this.perf.onSelect = onMenu;
     this.card.onSelect = onCard;
     this.view.panel.setModel(menu ? view ?? null : null);
     this.textScale = textSize ?? 1;
     for (const [p, model] of [
       [this.menu, menu],
       [this.card, card],
+      [this.perf, performance],
     ]) {
       p.panel.setModel(model);
       if (!model) {
@@ -253,6 +268,7 @@ export class XRPlay {
       } else if (this.presenting) p.anchor.visible = true;
       p.anchor.scale.setScalar(this.textScale);
     }
+    if (!performance?.open) this.perf.moved = false; // (closed: back beside Options)
   }
 
   /** A panel where the eyes look: before them, at their height, facing them. */
@@ -272,9 +288,24 @@ export class XRPlay {
   /** The panel's group, placed at its top-left corner a little up and left of the anchor, so it's centred. */
   centre(p) {
     const { w, h } = p.panel.size;
-    p.panel.group.position.set(-w / 2, 0.16, 0);
+    p.panel.group.position.set(-w / 2, PANEL_TOP, 0);
     // (the View panel beneath Options, their left edges in line, as the windowed panels stack)
-    if (p === this.menu) this.view.panel.group.position.set(-w / 2, 0.16 - h - VIEW_GAP, 0);
+    if (p === this.menu) this.view.panel.group.position.set(-w / 2, PANEL_TOP - h - VIEW_GAP, 0);
+  }
+
+  /** Performance: its left edge along Options' right one, turned in toward the eyes; Options closed, where it stood (or, never placed, off to the right). */
+  placePerf() {
+    const p = this.perf;
+    if (!p.panel.model) return;
+    p.anchor.visible = true;
+    if (p.moved || (p.placed && !this.menu.panel.model)) return;
+    const beside = this.menu.panel.model ? this.menu : null;
+    if (!beside) this.place(p);
+    const a = (beside ?? p).anchor;
+    a.updateMatrix();
+    _m.makeRotationY(PERF_TURN).setPosition(beside ? beside.panel.size.w / 2 + PERF_GAP : PERF_ASIDE, PANEL_TOP, 0);
+    _m.premultiply(a.matrix).decompose(p.anchor.position, p.anchor.quaternion, _w);
+    p.placed = true;
   }
 
   // --- each frame ---
@@ -289,6 +320,8 @@ export class XRPlay {
       this.centre(p);
       p.anchor.visible = true;
     }
+    this.placePerf();
+    this.perf.panel.ease(dt);
     this.holdPanels(dt);
     this.pointPanels();
     this.readButtons();
@@ -301,8 +334,9 @@ export class XRPlay {
 
   /** Each hand's ray against the visible panels: what it points at (lit), a slider dragged, the stick scrolling. */
   pointPanels() {
-    const panels = [this.menu, this.view, this.card].filter((p) => p.anchor.visible && p.panel.model);
+    const panels = [this.menu, this.view, this.card, this.perf].filter((p) => p.anchor.visible && p.panel.model);
     const any = panels.length > 0;
+    const aimed = panels.some((p) => p !== this.perf); // (Performance alone: a ray only while it's on it)
     const hovered = new Map();
     for (const h of this.hands) {
       h.hover = null;
@@ -332,7 +366,7 @@ export class XRPlay {
         const hit = this.raycaster.intersectObject(p.panel.mesh, false)[0];
         if (hit && (!best || hit.distance < best.hit.distance)) best = { p, hit };
       }
-      h.line.visible = true;
+      h.line.visible = aimed || Boolean(best);
       if (best) {
         const key = best.p.panel.pick(best.p.panel.canvasPoint(best.hit.point));
         h.hover = { p: best.p, key, point: best.hit.point.clone() };
@@ -393,6 +427,7 @@ export class XRPlay {
     // where the panel is in the hand's pointing frame (both in the rig)
     hand.grab = { p: target, offset: new THREE.Matrix4().copy(hand.ray.matrix).invert().multiply(target.anchor.matrix) };
     target.placed = true;
+    if (target === this.perf) target.moved = true;
     this.buzz(hand, 0.6, 50);
   }
 
@@ -436,6 +471,11 @@ export class XRPlay {
     }
   }
 
+  /** Whether `h`'s stick is a panel's: pointing at one, or holding one (pointing at Performance leaves it yours). */
+  onPanel(h) {
+    return Boolean(h.grab || (h.hover && h.hover.p !== this.perf));
+  }
+
   /**
    * The sticks (not one pointing at a panel). The left: Movement: Smooth walks where the head faces
    * (L3 pressed in: runs, till the stick lets go); Teleport, pushed forward, throws an arc from
@@ -449,7 +489,7 @@ export class XRPlay {
     const left = this.hands.find((h) => h.side === 'left' && h.source);
     const right = this.hands.find((h) => h.side === 'right' && h.source);
     const stick = (h) => {
-      if (!h || h.hover || h.grab) return [0, 0];
+      if (!h || this.onPanel(h)) return [0, 0];
       const a = h.source.gamepad?.axes ?? [];
       return [a[2] ?? 0, a[3] ?? 0];
     };
@@ -466,7 +506,7 @@ export class XRPlay {
       this.running = false;
       if (!this.teleport && my < -0.6 && Math.abs(mx) < 0.6) this.teleport = { x: p.pos.x, z: p.pos.z };
       if (this.teleport) {
-        if (!left || left.hover || left.grab) this.hideTeleport();
+        if (!left || this.onPanel(left)) this.hideTeleport();
         else if (Math.hypot(mx, my) < 0.3) {
           p.pos.x = this.teleport.x;
           p.pos.z = this.teleport.z;
@@ -689,7 +729,7 @@ export class XRPlay {
     mesh.lookAt(_w.copy(head).applyMatrix4(this.rig.matrixWorld));
   }
 
-  /** The label: the clock and score (a round), the countdown, or Practice. */
+  /** The Header Label in XR (headerLabel.js): the View Mode's and the input's icons, then the clock and score (a round), the countdown, or Practice. */
   updatePlaque() {
     const g = this.game;
     const r = g.round;
@@ -702,29 +742,13 @@ export class XRPlay {
           : r.phase === 'practice'
             ? ['Practice']
             : [g.course.name, `${r.score} pts`];
-    const text = lines.join('|') + (r.phase === 'playing' && r.time <= 10 ? '!' : '');
+    const icons = headerIcons({ view: 'vr', input: getLastInput() }); // (in XR: Gyro Turning and the head's are windowed only)
+    const text = icons.join() + '|' + lines.join('|') + (r.phase === 'playing' && r.time <= 10 ? '!' : '');
     if (text === this.plaqueText) return;
     this.plaqueText = text;
-    const { canvas, texture } = this.plaque;
-    const ctx = canvas.getContext('2d');
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-    ctx.beginPath();
-    ctx.roundRect(4, 4, w - 8, h - 8, 28);
-    ctx.fillStyle = 'rgba(12, 16, 28, 0.85)';
-    ctx.fill();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = r.phase === 'playing' && r.time <= 10 ? '#ff7a66' : '#ffffff';
-    ctx.font = `700 ${r.phase === 'countdown' ? 96 : 64}px system-ui, sans-serif`;
-    ctx.fillText(lines[0], w / 2, lines[1] ? h * 0.38 : h * 0.52);
-    if (lines[1]) {
-      ctx.fillStyle = 'rgba(232, 236, 246, 0.75)';
-      ctx.font = '500 38px system-ui, sans-serif';
-      ctx.fillText(lines[1], w / 2, h * 0.78);
-    }
-    texture.needsUpdate = true;
+    const low = r.phase === 'playing' && r.time <= 10;
+    drawHeaderLabel(this.plaque.canvas, { icons, lines, color: low ? '#ff7a66' : '#e8ecf6', mainPx: r.phase === 'countdown' ? 96 : 64 }, () => (this.plaqueText = '')); // (an icon loaded: drawn again)
+    this.plaque.texture.needsUpdate = true;
   }
 
   /** The game's popups (the points won) as planes facing the head, rising and fading. */

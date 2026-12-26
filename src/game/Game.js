@@ -34,6 +34,7 @@ import { Arrows, GRAVITY } from './arrows.js';
 import { Input } from './input.js';
 import { readPadPose, takeGyro } from './gyro.js';
 import { BODY as EDGE, CLEAR_BONUS_PER_SECOND, COUNTDOWN_SECONDS, FACE_HEIGHT, PATH_WIDTH, PRACTICE, courseById, isX, ringAt, shotPoints } from './course.js';
+import { perfFrameEnd, perfFrameStart, setPerf } from '../perf.js';
 import { playBeep, playEnd, playHit, playLoose, playScore, playWarn, startCreak } from '../sound.js';
 import { XRPlay } from './xr.js';
 import { HeadWindow, windowProjection, windowTangents } from '../eye/head.js';
@@ -85,6 +86,7 @@ export class Game {
     this.renderer.autoClear = false;
     container.appendChild(this.renderer.domElement);
     this.canvas = this.renderer.domElement;
+    setPerf({ renderer: this.renderer });
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 2000);
@@ -124,7 +126,7 @@ export class Game {
 
     this.input = new Input(this.canvas);
     this.settings = {
-      view: 'normal', stereoDepth: 1, stereoConvergence: 10, background: 'skybox', skybox: 'stars', solidColor: '#242424', vsync: true, aimSensitivity: 1, invertY: false,
+      view: 'normal', stereoDepth: 1, stereoConvergence: 10, background: 'skybox', skybox: 'space', solidColor: '#242424', vsync: true, aimSensitivity: 1, invertY: false,
       gyroMode: 'off', gyroSensitivity: 1, eyeSensitivity: 1, eyeMode: 'off', sightPins: true, vibration: 1, gamepad: 'auto',
       handedness: 'right', turning: 'smooth', movement: 'smooth', arrowPath: false, xrResolution: 1, headMode: 'off', headParallax: 1, headWindow: 5, headDisplay: null,
     };
@@ -210,6 +212,7 @@ export class Game {
     document.removeEventListener('pointerlockchange', this.onLockChange);
     this.input.dispose();
     this.creak?.stop();
+    setPerf({ renderer: null });
     this.renderer.dispose();
     this.canvas.remove();
   }
@@ -292,7 +295,7 @@ export class Game {
     this.xr.exit();
   }
 
-  /** The XR panels: { menu, card } (menu.js panel shapes, or null), { onMenu, onCard } their presses, textSize. */
+  /** The XR panels: { menu, view, performance, card } (menu.js panel shapes, or null), { onMenu, onCard } their presses, textSize. */
   setXRPanels(panels) {
     this.xr.setPanels(panels);
   }
@@ -395,7 +398,7 @@ export class Game {
     this.renderer.setAnimationLoop(null);
     clearTimeout(this.timer);
     if (!this.running) return;
-    if (this.settings.vsync || this.xr?.presenting) this.renderer.setAnimationLoop(() => this.frame());
+    if (this.settings.vsync || this.xr?.presenting) this.renderer.setAnimationLoop((t) => this.frame(t));
     else {
       const channel = new MessageChannel();
       const step = () => {
@@ -408,7 +411,9 @@ export class Game {
     }
   }
 
-  frame() {
+  /** `t`: the animation frame's own time, where there is one. The two ends are measured for the Performance panel (perf.js). */
+  frame(t) {
+    perfFrameStart(t);
     const now = performance.now();
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
@@ -425,6 +430,7 @@ export class Game {
       this.drawOverlay();
     }
     this.emitSnapshot();
+    perfFrameEnd();
   }
 
   resize() {
@@ -936,8 +942,8 @@ export class Game {
       playHit('ground', 0.7);
       return;
     }
-    if (hit.kind === 'wood' || hit.kind === 'stone') {
-      playHit('wood', hit.kind === 'stone' ? 0.8 : 1);
+    if (hit.kind === 'wood') {
+      playHit('wood');
       return;
     }
     if (hit.kind === 'straw') {

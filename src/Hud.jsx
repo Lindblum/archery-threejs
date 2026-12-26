@@ -11,7 +11,8 @@ import { MENU_TOGGLE, colorId, menuNav, menuPointer, settingItems, slideEndId, s
 // while the mouse is over a panel: they work the panel instead of the world,
 // as a stick does in XR while its controller points at one. W / S or up /
 // down step through its buttons, settings and choices, starting at the one
-// under the mouse; A / D or left / right set a slider; Enter or Space presses
+// under the mouse; A / D or left / right set a slider, or go across where
+// choices sit side by side (up / down keeping to the column); Enter or Space presses
 // the one lit; Backspace goes up a level (closes its group or dropdown). Up from the
 // first goes round to the last, down from the last to the first.
 const MENU_KEYS = {
@@ -28,7 +29,53 @@ const MENU_KEYS = {
   Space: 'press',
   Backspace: 'back',
 };
-const MENU_CONTROLS = '.hud button.collapse, .hud button.menu-btn, .hud .menu-option, .hud input[type="range"], .hud input[type="color"], .hud input[type="search"]';
+const MENU_CONTROLS = '.hud button.collapse, .hud button.menu-btn, .hud .menu-option, .hud input[type="range"], .hud input[type="color"], .hud input[type="search"], .hud .menu-well a';
+
+/**
+ * Where a step goes from `list[at]`, by the grid as it's drawn: left / right to the next in the row (or
+ * nowhere), up / down to the nearest across in the row above or below, round from the last to the first.
+ */
+function stepGrid(list, at, action) {
+  const cells = list.map((c) => {
+    const { left, top, height } = (c.closest('label') ?? c).getBoundingClientRect(); // (a slider's whole button, not its track)
+    return { left, mid: top + height / 2, height };
+  });
+  const from = cells[at];
+  const sameRow = (a, b) => Math.abs(a.mid - b.mid) < Math.min(a.height, b.height) / 2;
+  const nearest = (row) => row.reduce((best, i) => (best < 0 || Math.abs(cells[i].left - from.left) < Math.abs(cells[best].left - from.left) ? i : best), -1);
+  const rowOf = (cell) => cells.flatMap((c, i) => (sameRow(c, cell) ? [i] : []));
+  if (action === 'left' || action === 'right') {
+    const side = action === 'left' ? -1 : 1;
+    return list[nearest(rowOf(from).filter((i) => (cells[i].left - from.left) * side > 1))] ?? list[at];
+  }
+  const by = action === 'up' ? -1 : 1;
+  for (let k = 1; k < list.length; k++) {
+    const cell = cells[(at + by * k + list.length * k) % list.length];
+    if (!sameRow(cell, from)) return list[nearest(rowOf(cell))];
+  }
+  return list[at];
+}
+
+/**
+ * A step on the result card, as through a panel: 'up' | 'down' | 'left' | 'right' light the next of its
+ * controls, 'press' presses the one lit. Returns whether there was one to press (a name field isn't).
+ */
+export function cardAct(action, { release = false } = {}) {
+  if (release) return false;
+  const list = [...document.querySelectorAll('.card button, .card input')].filter((c) => !c.disabled);
+  const at = list.indexOf(document.activeElement);
+  if (action === 'press') {
+    if (at < 0 || !list[at].matches('button')) return false;
+    list[at].click();
+    return true;
+  }
+  const next = at < 0 ? list[0] : stepGrid(list, at, action);
+  if (next && next !== list[at]) {
+    next.focus({ focusVisible: true });
+    playTick();
+  }
+  return false;
+}
 
 /** The keys that move you work the panel under the mouse instead (see above); `selectRef`: ref to onSelect. */
 export function useMenuKeys(selectRef) {
@@ -38,13 +85,13 @@ export function useMenuKeys(selectRef) {
     let started = null; // ...when the keys last took over from it
     let sliding = null; // a slider being set with the keys: its id
     const controlOf = (el) => {
-      const c = el?.closest?.('button, label.menu-slider, label.menu-color');
+      const c = el?.closest?.('button, label.menu-slider, label.menu-color, .menu-well a');
       return c?.matches('label') ? c.querySelector('input') : c;
     };
     // (the gamepad's: no mouse over a panel, so the first panel stack's, the left eye's in 3D: SBS)
     const controls = () => [...(stack ?? document.querySelector('.hud-stack') ?? document).querySelectorAll(MENU_CONTROLS)].filter((c) => !c.disabled && !c.closest('.menu-sizer'));
     const onMove = (e) => {
-      const over = Boolean(e.target.closest?.('.hud'));
+      const over = Boolean(e.target.closest?.('.hud:not([data-panel="performance"])')); // (Performance takes no focus: the keys go on moving you)
       menuPointer.over = over;
       if (over) stack = e.target.closest('.hud-stack');
       hovered = over ? controlOf(e.target) : null;
@@ -62,8 +109,8 @@ export function useMenuKeys(selectRef) {
       e.preventDefault(); // (no scrolling, no native presses or slider steps, and the world doesn't move: see DesktopControls)
       act(action, { repeat: e.repeat });
     };
-    /** A step through the panel: 'up' | 'down' | 'left' | 'right' | 'press' | 'back' (`release`: let go; `repeat`: held). The keys' and the gamepad's (see menuNav). */
-    const act = (action, { repeat = false, release = false } = {}) => {
+    /** A step through the panel: 'up' | 'down' | 'left' | 'right' | 'press' | 'back' (`release`: let go; `repeat`: held; `exit`: 'back' with no level left to go up closes Options). The keys' and the gamepad's (see menuNav). */
+    const act = (action, { repeat = false, release = false, exit = false } = {}) => {
       if (release) {
         if (sliding && (action === 'left' || action === 'right')) {
           selectRef.current?.(slideEndId(sliding));
@@ -90,18 +137,19 @@ export function useMenuKeys(selectRef) {
           list[0].focus({ focusVisible: true });
           playTick();
         }
+        if (action === 'back' && exit) selectRef.current?.(MENU_TOGGLE);
         return;
       }
       const control = list[at];
-      if (action === 'up' || action === 'down') {
-        const next = list[(at + (action === 'up' ? -1 : 1) + list.length) % list.length]; // (round from the bottom to the top, and back)
+      const across = action === 'left' || action === 'right';
+      if (action === 'up' || action === 'down' || (across && control.type !== 'range')) {
+        const next = stepGrid(list, at, action);
         if (next !== control) {
           next.focus({ focusVisible: true });
           next.scrollIntoView({ block: 'nearest' });
           playTick();
         }
-      } else if (action === 'left' || action === 'right') {
-        if (control.type !== 'range') return;
+      } else if (across) {
         control.focus({ focusVisible: true });
         const step = Number(control.step) || 1;
         const value = Math.min(Number(control.max), Math.max(Number(control.min), +(Number(control.value) + (action === 'left' ? -step : step)).toFixed(4)));
@@ -114,7 +162,10 @@ export function useMenuKeys(selectRef) {
         control.click();
       } else if (action === 'back') {
         const parent = control.closest('.menu-group, .menu-options')?.previousElementSibling;
-        if (!parent?.matches('button')) return;
+        if (!parent?.matches('button')) {
+          if (exit) selectRef.current?.(MENU_TOGGLE);
+          return;
+        }
         parent.click();
         parent.focus({ focusVisible: true });
       }
@@ -201,11 +252,25 @@ function MenuList({ items, onSelect }) {
     if (item.well) {
       // read-only: names dimmed, values beside them
       return (
-        <div key={item.id} className="menu-well">
-          {item.well.map(([name, value]) => (
+        <div key={item.id} className={`menu-well${item.selectable ? ' selectable' : ''}`}>
+          {/* (a row's third: a bar, 0–1 full, reddish while `warn`, and what it means: the Performance panel's) */}
+          {item.well.map(([name, value, { meter, warn, title } = {}]) => (
             <Fragment key={name}>
-              <span className="well-name">{name}</span>
-              <span className="well-value">{value}</span>
+              <span className="well-name" title={title}>{name}</span>
+              <span className={`well-value${meter != null ? ' metered' : ''}${warn ? ' warn' : ''}`} title={title}>
+                {item.links?.[name] ? (
+                  <a href={item.links[name]} target="_blank" rel="noreferrer">
+                    {value}
+                  </a>
+                ) : (
+                  value
+                )}
+                {meter != null && (
+                  <span className="menu-meter" role="progressbar" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(meter * 100)}>
+                    <span style={{ width: `${(meter * 100).toFixed(1)}%` }} />
+                  </span>
+                )}
+              </span>
             </Fragment>
           ))}
         </div>
@@ -347,22 +412,31 @@ function useMirroredScroll(ref, active) {
 }
 
 const HUD_SIZE_KEY = 'archery.hudSize';
+const PERFORMANCE_SIZE_KEY = 'archery.performanceSize';
 
-/** The windowed panels, stacked in the top-left corner (in 3D: SBS a copy for each eye). A click outside them closes Options. */
-export default function Hud({ panels, onSelect, error, sbs, resizable }) {
-  const panel = useRef(null);
-  // (the panel's size as dragged, remembered: threejs-ui)
-  const [size, setSizeState] = useState(() => {
+/** A panel's size as dragged, remembered (threejs-ui): [{ width, height } or null, set]. */
+function usePanelSize(key) {
+  const [size, setSize] = useState(() => {
     try {
-      return JSON.parse(localStorage.getItem(HUD_SIZE_KEY)) ?? null;
+      return JSON.parse(localStorage.getItem(key)) ?? null;
     } catch {
       return null;
     }
   });
-  const setSize = (next) => {
-    setSizeState(next);
-    localStorage.setItem(HUD_SIZE_KEY, JSON.stringify(next));
-  };
+  return [
+    size,
+    (next) => {
+      setSize(next);
+      localStorage.setItem(key, JSON.stringify(next));
+    },
+  ];
+}
+
+/** The windowed panels, stacked in the top-left corner (in 3D: SBS a copy for each eye). A click outside them closes Options. */
+export default function Hud({ panels, onSelect, error, sbs, resizable }) {
+  const panel = useRef(null);
+  const [size, setSize] = usePanelSize(HUD_SIZE_KEY);
+  const [perfSize, setPerfSize] = usePanelSize(PERFORMANCE_SIZE_KEY);
   useClickOutside(panel, panels[0].open, () => onSelect(MENU_TOGGLE));
   useMirroredScroll(panel, sbs);
   // Options opened, or open as the page starts: its button (top left) lit, the keys and the gamepad stepping on from it
@@ -372,7 +446,9 @@ export default function Hud({ panels, onSelect, error, sbs, resizable }) {
     if (panels[0].open && !wasOpen.current) panel.current?.querySelector('button.collapse')?.focus({ focusVisible: true });
     wasOpen.current = panels[0].open;
   }, [panels[0].open]);
-  const panelProps = { panels, onSelect, error, size: resizable ? size : null, onResize: resizable ? setSize : null };
+  // (by the panel's id: those that can be resized)
+  const sizes = resizable ? { options: { size, onResize: setSize }, performance: { size: perfSize, onResize: setPerfSize } } : {};
+  const panelProps = { panels, onSelect, error, sizes };
   if (!sbs) return <HudPanel {...panelProps} panelRef={panel} />;
   return (
     <div className={`sbs-eyes ${sbs}`} ref={panel}>
@@ -414,11 +490,11 @@ export function ResizeHandle({ stretch = 1, onResize }) {
   return <div className="hud-resize" onPointerDown={onPointerDown} onDoubleClick={() => onResize(null)} title="Resize (double-click to fit)" />;
 }
 
-function HudPanel({ panelRef, panels, onSelect, error, size, onResize, stretch }) {
+function HudPanel({ panelRef, panels, onSelect, error, sizes, stretch }) {
   return (
     <div className="hud-stack" ref={panelRef}>
       {panels.map((panel, i) => (
-        <Panel key={panel.id} panel={panel} onSelect={onSelect} error={i === 0 ? error : null} size={i === 0 ? size : null} onResize={i === 0 ? onResize : null} stretch={stretch} />
+        <Panel key={panel.id} panel={panel} onSelect={onSelect} error={i === 0 ? error : null} {...sizes[panel.id]} stretch={stretch} />
       ))}
     </div>
   );
@@ -426,6 +502,8 @@ function HudPanel({ panelRef, panels, onSelect, error, size, onResize, stretch }
 
 function Panel({ panel, onSelect, error, size, onResize, stretch }) {
   const { toggle, open } = panel;
+  // (a press in Performance leaves the focus where it is)
+  const aside = { 'data-panel': panel.id, onMouseDown: panel.id === 'performance' ? (e) => e.preventDefault() : undefined };
   const button = (
     <button className="collapse" onClick={() => onSelect(toggle.id)} aria-label={toggle.label} aria-expanded={panel.items.length ? open : undefined} title={toggle.label}>
       <Icon name={toggle.icon} />
@@ -433,14 +511,14 @@ function Panel({ panel, onSelect, error, size, onResize, stretch }) {
   );
   if (!open) {
     return (
-      <aside className="hud collapsed">
+      <aside className="hud collapsed" {...aside}>
         <header>{button}</header>
       </aside>
     );
   }
   const status = (Array.isArray(panel.status) ? panel.status : [panel.status]).filter(Boolean);
   return (
-    <aside className="hud" style={size ? { '--hud-width': `${size.width}px`, '--hud-height': `${size.height}px` } : undefined}>
+    <aside className="hud" {...aside} style={size ? { '--hud-width': `${size.width}px`, '--hud-height': `${size.height}px` } : undefined}>
       <header>
         {button}
         <h1>{panel.title}</h1>

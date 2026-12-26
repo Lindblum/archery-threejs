@@ -48,7 +48,10 @@ const WELL_PAD = 18;
 const KV_ROW = 42;
 const KV_FONT = `600 28px ${FONT}`;
 const KV_VALUE_FONT = `400 28px ${FONT}`;
-const wellHeight = (rows) => 2 * WELL_PAD + rows.reduce((n, row) => n + (row[2] ?? 1), 0) * KV_ROW;
+/** The lines a well's row takes: its third if a number; one with a bar ({ meter, warn }), or nothing: 1. */
+const rowLines = (row) => (typeof row[2] === 'number' ? row[2] : 1);
+const wellHeight = (rows) => 2 * WELL_PAD + rows.reduce((n, row) => n + rowLines(row), 0) * KV_ROW;
+const METER_EASE = 6; // per second: how quickly a row's bar closes on its value (most of the way between two of perf.js's updates)
 const TRACK = 280;
 const KNOB = 17;
 const SLIDER_BLUE = '#5aa0ff';
@@ -70,7 +73,30 @@ function iconImage(name, onLoad) {
   return img;
 }
 
+const WELL_NAME_GAP = 28;
+/** A well's names' column, `w` wide: as wide as its widest name, at most 45 % of it. */
+const wellNameWidth = (rows, w) => Math.min(w * 0.45, Math.max(0, ...rows.map(([name]) => textWidth(name, KV_FONT))));
+/** A well's rows, `w` wide, a row's lines 0 (as many as its value takes: About's) counted (as earth-threejs's). */
+function wellRows(rows, w) {
+  if (!rows.some((row) => row[2] === 0)) return rows;
+  const room = w - 2 * WELL_PAD - wellNameWidth(rows, w) - WELL_NAME_GAP;
+  return rows.map(([name, value, lines]) => (lines === 0 ? [name, value, wrapText(String(value), room, KV_VALUE_FONT).length] : [name, value, lines]));
+}
+
 let measureCtx;
+/** `text` in lines no wider than `maxWidth` (a longer word gets a line to itself). */
+function wrapText(text, maxWidth, font) {
+  const out = [];
+  let current = '';
+  for (const word of text.split(' ')) {
+    const next = current ? `${current} ${word}` : word;
+    if (current && textWidth(next, font) > maxWidth) {
+      out.push(current);
+      current = word;
+    } else current = next;
+  }
+  return [...out, current];
+}
 function textWidth(text, font) {
   measureCtx ??= document.createElement('canvas').getContext('2d');
   measureCtx.font = font;
@@ -112,8 +138,9 @@ function layout(toggleId, open, items, lines, panelW) {
     const w = panelW - PAD - x;
     for (const item of list) {
       if (item.well) {
-        const h = wellHeight(item.well);
-        rects.push({ id: item.id, well: item.well, x, y, w, h });
+        const well = wellRows(item.well, w);
+        const h = wellHeight(well);
+        rects.push({ id: item.id, well, x, y, w, h });
         y += h + GAP;
         continue;
       }
@@ -123,7 +150,7 @@ function layout(toggleId, open, items, lines, panelW) {
       if (item.group?.open && item.group.guide) {
         const gx = x + OPTION_INDENT;
         const gw = panelW - PAD - gx;
-        const gh = Math.round((gw * item.group.guide.height) / item.group.guide.width);
+        const gh = Math.round(((gw - 2 * WELL_PAD) * item.group.guide.height) / item.group.guide.width) + 2 * WELL_PAD; // (in a well, padded)
         rects.push({ id: `guide:${item.id}`, guide: item.group.guide, x: gx, y, w: gw, h: gh });
         y += gh + GAP;
       }
@@ -157,27 +184,48 @@ function centredText(ctx, text, x, cy) {
   ctx.fillText(text, x, cy + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
 }
 
-function drawWell(ctx, r) {
+/** A well's dark framed box. */
+function drawWellFrame(ctx, r) {
   roundRect(ctx, r.x, r.y, r.w, r.h, 18);
   ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
   ctx.fill();
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
   ctx.lineWidth = 2;
   ctx.stroke();
+}
+
+/** `shown(name)`: a row's bar as eased so far. */
+function drawWell(ctx, r, shown) {
+  drawWellFrame(ctx, r);
   ctx.textAlign = 'left';
-  ctx.font = KV_FONT;
-  const nameW = Math.min(r.w * 0.45, Math.max(0, ...r.well.map(([name]) => ctx.measureText(name).width)));
-  const vx = r.x + WELL_PAD + nameW + 28;
+  const nameW = wellNameWidth(r.well, r.w);
+  const vx = r.x + WELL_PAD + nameW + WELL_NAME_GAP;
   const room = r.x + r.w - WELL_PAD - vx;
   let line = 0;
-  for (const [name, value, lines = 1] of r.well) {
-    const cy = r.y + WELL_PAD + (line + 0.5) * KV_ROW;
+  for (const row of r.well) {
+    const [name, value] = row;
+    const lines = rowLines(row);
+    const { meter, warn } = row[2] ?? {};
+    const cy = (i) => r.y + WELL_PAD + (line + i + 0.5) * KV_ROW;
     ctx.font = KV_FONT;
     ctx.fillStyle = 'rgba(232, 236, 246, 0.6)';
-    centredText(ctx, fit(ctx, name, nameW), r.x + WELL_PAD, cy);
+    centredText(ctx, fit(ctx, name, nameW), r.x + WELL_PAD, cy(0));
     ctx.font = KV_VALUE_FONT;
-    ctx.fillStyle = '#e8ecf6';
-    centredText(ctx, fit(ctx, String(value), room), vx, cy);
+    if (meter != null) {
+      // its bar, at the right: a slider's track, no knob
+      const x = r.x + r.w - WELL_PAD - TRACK;
+      const track = (w, fill) => {
+        roundRect(ctx, x, cy(0) - 5, w, 10, 5);
+        ctx.fillStyle = fill;
+        ctx.fill();
+      };
+      track(TRACK, 'rgba(255, 255, 255, 0.25)');
+      const full = Math.min(1, shown?.(name) ?? meter) * TRACK;
+      if (full > 1) track(full, warn ? '#ff5a5a' : SLIDER_BLUE);
+    }
+    ctx.fillStyle = warn ? '#ff8a8a' : '#e8ecf6';
+    const texts = lines > 1 ? wrapText(String(value), room, KV_VALUE_FONT) : [String(value)];
+    texts.forEach((text, i) => centredText(ctx, fit(ctx, text, meter != null ? room - TRACK - 24 : room), vx, cy(i)));
     line += lines;
   }
 }
@@ -230,6 +278,25 @@ export class XRPanel {
     this.scroll = 0;
     this.key = '';
     this.redraws = 0;
+    this.meters = new Map(); // the wells' bars as drawn, by row: eased toward their values
+  }
+
+  /** Each frame: the wells' bars slid toward their values, redrawn while they move. */
+  ease(dt) {
+    let moved = false;
+    for (const item of this.model?.items ?? []) {
+      for (const [name, , row] of item.well ?? []) {
+        const meter = row?.meter;
+        if (meter == null) this.meters.delete(name);
+        else {
+          const shown = this.meters.get(name) ?? meter;
+          const next = Math.abs(meter - shown) < 0.002 ? meter : shown + (meter - shown) * (1 - Math.exp(-dt * METER_EASE));
+          if (next !== this.meters.get(name)) moved = true;
+          this.meters.set(name, next);
+        }
+      }
+    }
+    if (moved && this.model.open) this.refresh(true);
   }
 
   /** The panel to show (menu.js's panel shape: { toggle, title, status, items, labels, open }), or null to hide it. */
@@ -263,7 +330,9 @@ export class XRPanel {
     const settings = settingItems(m.items);
     const choices = settings.flatMap((item) => item.dropdown?.options ?? []);
     const labels = m.labels ?? settings.filter((i) => i.label).map((i) => i.label);
-    const sliderLabels = labels.filter((l) => settings.some((i) => i.slider && splitLabel(i.label).name === splitLabel(l).name));
+    // (Performance's rows with a bar leave room for it, as sliders do, figures there yet or not)
+    const barred = m.id === 'performance' ? m.sliderNames : [];
+    const sliderLabels = labels.filter((l) => barred.includes(splitLabel(l).name) || settings.some((i) => i.slider && splitLabel(i.label).name === splitLabel(l).name));
     const panelW = panelWidth(m.title, labels, choices, sliderLabels, m.minWidth);
     const full = layout(m.toggle.id, m.open, m.items, lines, panelW);
     this.scrollable = m.open && full.height > MAX_VIEW_H;
@@ -338,12 +407,14 @@ export class XRPanel {
     for (const r of rects.slice(1)) {
       if (r.y + r.h < viewTop + this.scroll || r.y > viewBottom + this.scroll) continue;
       if (r.well) {
-        drawWell(ctx, r);
+        drawWell(ctx, r, (name) => this.meters.get(name));
         continue;
       }
       if (r.guide) {
-        const img = guideImage(r.guide, r.w, redraw);
-        if (img.complete && img.naturalWidth) ctx.drawImage(img, r.x, r.y, r.w, r.h);
+        drawWellFrame(ctx, r);
+        const w = r.w - 2 * WELL_PAD;
+        const img = guideImage(r.guide, w, redraw);
+        if (img.complete && img.naturalWidth) ctx.drawImage(img, r.x + WELL_PAD, r.y + WELL_PAD, w, r.h - 2 * WELL_PAD);
         continue;
       }
       if (r.option) {

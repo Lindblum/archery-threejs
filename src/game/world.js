@@ -1,12 +1,13 @@
 // The world: the sky, the light and the ground, always; and the course's own things (course.js),
 // built again whenever the course changes: the mown range with its shooting line and distance
-// signs, earth banks, the woods, a trail, hedges and stone walls, the watchtower, hay bales, and
+// signs, earth banks, the woods, a trail, hedges, the watchtower, hay bales, and
 // the targets: a straw boss with a standard face on a wooden stand, or on a scaffold for the raised
 // ones. Everything is made here from three's own shapes and textures drawn on canvases; there are
 // no model files.
 
 import * as THREE from 'three';
 import { BOSS_RADIUS, FACE_HEIGHT, FACE_RADIUS, PATH_WIDTH, RING } from './course.js';
+import { skyById } from './skies.js';
 
 /** A seeded random number generator (mulberry32): the same woods every time. */
 function seeded(seed) {
@@ -365,8 +366,8 @@ function woodTexture(base, seed) {
   });
 }
 
-/** Ground cover (gravel, flagstones): `base` with `n` stones or pebbles of size `size` (px), seamless. */
-function stonesTexture(base, seed, n, size, flags = false) {
+/** Ground cover (gravel): `base` with `n` stones or pebbles of size `size` (px), seamless. */
+function stonesTexture(base, seed, n, size) {
   return (repeat) =>
     canvasTexture(
       512,
@@ -374,24 +375,6 @@ function stonesTexture(base, seed, n, size, flags = false) {
         const rnd = seeded(seed);
         g.fillStyle = base;
         g.fillRect(0, 0, s, s);
-        if (flags) {
-          // flagstones: rows of slabs, joints darkened, each slab its own tone, worn speckles
-          const rows = 6;
-          const rh = s / rows;
-          for (let r = 0; r < rows; r++) {
-            let x = rnd() * rh;
-            const start = x;
-            while (x < start + s) {
-              const w = rh * (0.8 + rnd() * 0.9);
-              const ww = Math.min(w, start + s - x);
-              g.fillStyle = shade(base, (rnd() - 0.5) * 0.25);
-              wrapped(s, (dx) => {
-                g.fillRect(x + dx + 2, r * rh + 2, ww - 4, rh - 4);
-              });
-              x += w;
-            }
-          }
-        }
         for (let i = 0; i < n; i++) {
           const x = rnd() * s;
           const y = rnd() * s;
@@ -419,7 +402,141 @@ function stonesTexture(base, seed, n, size, flags = false) {
     );
 }
 const gravelTexture = stonesTexture('#b3a487', 13, 2600, 3.2);
-const flagTexture = stonesTexture('#8a8272', 17, 900, 1.6, true);
+
+/**
+ * Trodden earth, a seamless tile EARTH_TILE m across: { map, bumpMap }. Soil in soft damp and dry
+ * patches, grains, pebbles half sunk in it, and what the woods drop: needles, twigs and leaves.
+ * What stands up is drawn into both, light where it's high in the bump map.
+ */
+const EARTH_TILE = 4;
+function earthTextures() {
+  const S = 1024;
+  const canvas = (fill) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.fillStyle = fill;
+    g.fillRect(0, 0, S, S);
+    g.lineCap = 'round';
+    return g;
+  };
+  const rnd = seeded(23);
+  const col = canvas('#8d7350');
+  const bump = canvas('#808080');
+  const at = (r, draw) => {
+    const x = rnd() * S;
+    const y = rnd() * S;
+    wrapped(S, (dx, dy) => {
+      if (x + dx < -r || x + dx > S + r || y + dy < -r || y + dy > S + r) return;
+      draw(x + dx, y + dy);
+    });
+  };
+  const blot = (g, x, y, r, rgb, a) => {
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, `rgba(${rgb}, ${a})`);
+    grad.addColorStop(1, `rgba(${rgb}, 0)`);
+    g.fillStyle = grad;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  };
+  const oval = (g, x, y, rx, ry, rot, fill) => {
+    g.fillStyle = fill;
+    g.beginPath();
+    g.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+    g.fill();
+  };
+  // damp hollows and dry, trodden rises
+  for (let i = 0; i < 150; i++) {
+    const r = 30 + rnd() * 120;
+    const dry = rnd() < 0.5;
+    const a = 0.12 + rnd() * 0.2;
+    at(r, (x, y) => {
+      blot(col, x, y, r, dry ? '186, 160, 118' : '78, 58, 38', a);
+      blot(bump, x, y, r, dry ? '190, 190, 190' : '60, 60, 60', a);
+    });
+  }
+  // the grain: crumbs of soil, dark and light
+  for (let i = 0; i < 16000; i++) {
+    const r = 0.6 + rnd() * 1.9;
+    const l = rnd();
+    const a = 0.25 + rnd() * 0.4;
+    at(r, (x, y) => {
+      oval(col, x, y, r, r * 0.8, 0, l < 0.55 ? `rgba(66, 48, 31, ${a})` : `rgba(196, 172, 132, ${a})`);
+      oval(bump, x, y, r, r * 0.8, 0, l < 0.55 ? `rgba(70, 70, 70, ${a})` : `rgba(185, 185, 185, ${a})`);
+    });
+  }
+  // pebbles, a shadow round each where it sinks in
+  for (let i = 0; i < 420; i++) {
+    const r = 2 + rnd() ** 3 * 11;
+    const flat = 0.6 + rnd() * 0.3;
+    const rot = rnd() * Math.PI;
+    const l = 42 + rnd() * 24;
+    const hue = 28 + rnd() * 14;
+    const sat = 6 + rnd() * 14;
+    at(r * 1.5, (x, y) => {
+      oval(col, x + r * 0.12, y + r * 0.16, r * 1.18, r * flat * 1.22, rot, 'rgba(45, 32, 20, 0.5)');
+      oval(col, x, y, r, r * flat, rot, `hsl(${hue}, ${sat}%, ${l}%)`);
+      oval(col, x - r * 0.2, y - r * 0.2, r * 0.55, r * flat * 0.5, rot, `hsla(${hue}, ${sat}%, ${l + 14}%, 0.55)`);
+      oval(bump, x, y, r * 1.2, r * flat * 1.25, rot, 'rgba(50, 50, 50, 0.6)');
+      oval(bump, x, y, r, r * flat, rot, '#b4b4b4');
+      oval(bump, x, y, r * 0.6, r * flat * 0.6, rot, '#d8d8d8');
+    });
+  }
+  // needles, and a few twigs
+  for (let i = 0; i < 900; i++) {
+    const twig = i < 26;
+    const len = twig ? 26 + rnd() * 50 : 7 + rnd() * 10;
+    const a = rnd() * Math.PI * 2;
+    const [ex, ey] = [Math.cos(a) * len, Math.sin(a) * len];
+    const bend = (rnd() - 0.5) * len * 0.3;
+    const w = twig ? 2 + rnd() * 2 : 0.9 + rnd() * 0.6;
+    const tone = twig ? '#56402a' : rnd() < 0.6 ? 'rgba(122, 78, 40, 0.75)' : 'rgba(64, 44, 26, 0.7)';
+    const line = (g, x, y, style, width) => {
+      g.strokeStyle = style;
+      g.lineWidth = width;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.quadraticCurveTo(x + ex / 2 - (ey / len) * bend, y + ey / 2 + (ex / len) * bend, x + ex, y + ey);
+      g.stroke();
+    };
+    at(len + 4, (x, y) => {
+      if (twig) line(col, x + 1.5, y + 2, 'rgba(35, 24, 14, 0.45)', w + 1);
+      line(col, x, y, tone, w);
+      line(bump, x, y, twig ? '#d0d0d0' : 'rgba(180, 180, 180, 0.6)', w);
+    });
+  }
+  // fallen leaves: brown, ochre and rust, a rib down each
+  for (let i = 0; i < 60; i++) {
+    const r = 6 + rnd() * 7;
+    const rot = rnd() * Math.PI * 2;
+    const fill = ['#7a4f28', '#94692f', '#8a4426', '#6b5a30'][Math.floor(rnd() * 4)];
+    const leaf = (g, x, y, style) => {
+      g.fillStyle = style;
+      g.beginPath();
+      g.moveTo(x - Math.cos(rot) * r, y - Math.sin(rot) * r);
+      for (const side of [1, -1]) g.quadraticCurveTo(x - Math.sin(rot) * r * 0.8 * side, y + Math.cos(rot) * r * 0.8 * side, x + Math.cos(rot) * r * side, y + Math.sin(rot) * r * side);
+      g.fill();
+    };
+    at(r * 1.5, (x, y) => {
+      leaf(col, x + 1.5, y + 2, 'rgba(35, 24, 14, 0.4)');
+      leaf(col, x, y, fill);
+      col.strokeStyle = 'rgba(50, 32, 18, 0.6)';
+      col.lineWidth = 0.9;
+      col.beginPath();
+      col.moveTo(x - Math.cos(rot) * r, y - Math.sin(rot) * r);
+      col.lineTo(x + Math.cos(rot) * r, y + Math.sin(rot) * r);
+      col.stroke();
+      leaf(bump, x, y, '#b0b0b0');
+    });
+  }
+  const texture = (g, colour) => {
+    const tex = new THREE.CanvasTexture(g.canvas);
+    if (colour) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 8;
+    return tex;
+  };
+  return { map: texture(col, true), bumpMap: texture(bump, false) };
+}
 
 /** A sign's text on a board ("30 m"). */
 function signTexture(text) {
@@ -444,42 +561,8 @@ function signTexture(text) {
 
 const SUN = new THREE.Vector3(-0.45, 0.62, 0.35).normalize();
 
-/** The shared skybox (the stars, as in the other projects), laid on the sky as the background. */
-const STARS_URL = `${import.meta.env.BASE_URL}img/skybox.jpg`;
-/** The light for each sky: the day's sun, or the moon's on a starry night (dimmer, bluer, still enough to aim by). */
-const LIGHTS = {
-  day: { sky: '#cfe2f5', ground: '#56632f', hemi: 1.1, sun: '#fff4e0', sunIntensity: 2.4, fog: '#cfe0ee' },
-  night: { sky: '#8fa6d6', ground: '#28331f', hemi: 0.85, sun: '#cdd9ff', sunIntensity: 1.5, fog: '#0d1322' },
-};
-
-/** The sky: a dome shaded from the horizon's haze to the zenith's blue, with the sun's glow. */
-function makeSky() {
-  const geo = new THREE.SphereGeometry(1500, 32, 16);
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: { sun: { value: SUN } },
-    vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }`,
-    fragmentShader: `
-      uniform vec3 sun; varying vec3 vDir;
-      void main() {
-        float h = max(vDir.y, 0.0);
-        vec3 zenith = vec3(0.24, 0.48, 0.82);
-        vec3 horizon = vec3(0.80, 0.88, 0.95);
-        vec3 col = mix(horizon, zenith, pow(h, 0.55));
-        col = mix(col, vec3(0.55, 0.62, 0.55), smoothstep(0.0, -0.08, vDir.y));
-        float s = max(dot(normalize(vDir), sun), 0.0);
-        col += vec3(1.0, 0.92, 0.75) * (pow(s, 600.0) * 4.0 + pow(s, 24.0) * 0.25);
-        gl_FragColor = vec4(col, 1.0);
-        #include <colorspace_fragment>
-      }`,
-  });
-  const sky = new THREE.Mesh(geo, mat);
-  sky.renderOrder = -1;
-  sky.frustumCulled = false;
-  return sky;
-}
+/** The light with a solid background: the day's sun. (Each skybox has its own: skies.js.) */
+const DAYLIGHT = { sky: '#cfe2f5', ground: '#56632f', hemi: 1.1, sun: '#fff4e0', sunIntensity: 2.4 };
 
 const wood = new THREE.MeshStandardMaterial({ map: woodTexture('#7a5634', 31), roughness: 0.85 });
 const darkWood = new THREE.MeshStandardMaterial({ map: woodTexture('#4f3720', 37), roughness: 0.9 });
@@ -623,6 +706,91 @@ function groundStrip(a, b, y) {
   return geo;
 }
 
+/** The trail's earth and stones (made the first time a course has some, then kept). */
+let trailMaterials = null;
+function trailLooks() {
+  trailMaterials ??= {
+    earth: new THREE.MeshStandardMaterial({ ...earthTextures(), bumpScale: 2, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    stone: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95, flatShading: true }),
+  };
+  for (const m of Object.values(trailMaterials)) m.userData = SHARED;
+  return trailMaterials;
+}
+
+/** Across a trail, from its middle (0) to its edge (1): how light the earth is. Two worn treads, a damper middle, dark edges. */
+const TREAD = [[0, 0.92], [0.18, 0.98], [0.4, 1.16], [0.62, 1.04], [0.82, 0.78], [1, 0.52]];
+
+/** ...and across a range's shooting box: worn all over, dark only along its front and back. */
+const BOX_TREAD = [[0, 1.02], [0.4, 1.1], [0.72, 1], [0.9, 0.8], [1, 0.6]];
+
+/**
+ * Trodden earth along `pts` ([[x, z]]), `width` m wide (a trail, or a shooting box), worn as `tread` says: a Group
+ * of the ground and the stones lying on it.
+ */
+function makeTrail(pts, width, tread = TREAD) {
+  const looks = trailLooks();
+  const rnd = seeded(31);
+  const lanes = [...tread.slice(1).reverse().map(([u, k]) => [-u, k]), ...tread];
+  const rows = lanes.map(([u]) => pathEdges(pts, (width / 2) * u).left);
+  const pos = [];
+  const uv = [];
+  const colour = [];
+  const index = [];
+  const lerp = (a, b, t) => a + (b - a) * t;
+  // (each lane's lightness wanders along the trail, so the tile doesn't show)
+  let line = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const n = Math.max(1, Math.round(Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) / 1.5));
+    for (let j = i === 1 ? 0 : 1; j <= n; j++) {
+      const all = 0.93 + rnd() * 0.14;
+      rows.forEach((row, l) => {
+        const x = lerp(row[i - 1][0], row[i][0], j / n);
+        const z = lerp(row[i - 1][1], row[i][1], j / n);
+        const k = lanes[l][1] * all * (0.9 + rnd() * 0.2);
+        pos.push(x, 0.004, z);
+        uv.push(x / EARTH_TILE, z / EARTH_TILE);
+        colour.push(k, k * 0.98, k * 0.94);
+      });
+      if (line++) {
+        const b = line * lanes.length - lanes.length;
+        const a = b - lanes.length;
+        for (let l = 0; l < lanes.length - 1; l++) index.push(a + l, a + l + 1, b + l, a + l + 1, b + l + 1, b + l);
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  geo.setIndex(index);
+  const earth = new THREE.Mesh(geo, looks.earth);
+  earth.receiveShadow = true;
+
+  // stones, mostly kicked to the sides, sunk a third into the ground
+  const count = Math.round((line * 4 * width) / PATH_WIDTH);
+  const stones = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), looks.stone, count);
+  const m = new THREE.Object3D();
+  const c = new THREE.Color();
+  for (let i = 0; i < count; i++) {
+    const seg = Math.floor(rnd() * line) * lanes.length * 3; // (a row across the trail)
+    const u = rnd() < 0.8 ? 0.66 + rnd() * 0.2 : rnd() * 0.66;
+    const t = (rnd() < 0.5 ? -u : u) / 2 + 0.5;
+    const end = seg + (lanes.length - 1) * 3;
+    const r = 0.012 + rnd() ** 3 * 0.045;
+    m.position.set(lerp(pos[seg], pos[end], t) + (rnd() - 0.5) * 0.16, r * 0.2, lerp(pos[seg + 2], pos[end + 2], t) + (rnd() - 0.5) * 0.16);
+    m.rotation.set(rnd() * 0.5, rnd() * Math.PI * 2, rnd() * 0.5);
+    m.scale.set(r * (0.9 + rnd() * 0.6), r * (0.5 + rnd() * 0.3), r);
+    m.updateMatrix();
+    stones.setMatrixAt(i, m.matrix);
+    stones.setColorAt(i, c.setHSL(0.08 + rnd() * 0.04, 0.06 + rnd() * 0.1, 0.24 + rnd() * 0.18));
+  }
+  stones.receiveShadow = true;
+  const trail = new THREE.Group();
+  trail.add(earth, stones);
+  return trail;
+}
+
 /** A white line on the ground along `pts` ([[x, z]]), `width` m wide. */
 function groundLine(pts, width, material) {
   const { left, right } = pathEdges(pts, width / 2);
@@ -641,7 +809,7 @@ function dispose(group) {
   });
 }
 
-/** Hedge, stone and wood: the walls' looks. */
+/** Hedge and wood: the walls' looks. */
 function wallMaterials() {
   // hedge: layered leaves, shadowed deep within and lit at the surface
   const hedge = canvasTexture(
@@ -679,62 +847,8 @@ function wallMaterials() {
     },
     [1, 1],
   );
-  // brick: courses in running bond, each brick its own red-brown, mortar recessed and shadowed below
-  const stone = canvasTexture(
-    512,
-    (g, s) => {
-      const rnd = seeded(5);
-      g.fillStyle = '#9a9286';
-      g.fillRect(0, 0, s, s);
-      for (let i = 0; i < 4000; i++) {
-        g.fillStyle = rnd() < 0.5 ? 'rgba(60, 55, 50, 0.25)' : 'rgba(220, 215, 205, 0.25)';
-        g.fillRect(rnd() * s, rnd() * s, 1, 1);
-      }
-      const rows = 32; // (2.4 m a tile: courses of 7.5 cm)
-      const rh = s / rows;
-      const bw = rh * 3; // (a brick three courses long)
-      for (let r = 0; r < rows; r++) {
-        const off = r % 2 ? bw / 2 : 0;
-        for (let x = -off; x < s; x += bw) {
-          const k = (rnd() - 0.5) * 0.35;
-          const hue = rnd();
-          const baseCol = hue < 0.1 ? '#6e4a3a' : hue < 0.2 ? '#a5654a' : '#8c4a36';
-          const y = r * rh;
-          wrapped(s, (dx) => {
-            const bx = x + dx;
-            if (bx > s || bx + bw < 0) return;
-            g.fillStyle = shade(baseCol, k);
-            g.fillRect(bx + 1.5, y + 1.5, bw - 3, rh - 3);
-            // the brick's own speckle and wear, lit along its top, shadowed along its bottom
-            g.fillStyle = 'rgba(255, 220, 190, 0.12)';
-            g.fillRect(bx + 1.5, y + 1.5, bw - 3, 1);
-            g.fillStyle = 'rgba(30, 15, 10, 0.3)';
-            g.fillRect(bx + 1.5, y + rh - 2.5, bw - 3, 1);
-          });
-          for (let j = 0; j < 14; j++) {
-            const px = x + 2 + rnd() * (bw - 4);
-            const py = y + 2 + rnd() * (rh - 4);
-            g.fillStyle = rnd() < 0.5 ? 'rgba(40, 20, 15, 0.3)' : 'rgba(220, 170, 140, 0.25)';
-            wrapped(s, (dx) => g.fillRect(px + dx, py, 1 + rnd(), 1));
-          }
-        }
-      }
-      // weathering: soft darker streaks running down
-      for (let i = 0; i < 30; i++) {
-        const x = rnd() * s;
-        const w = 4 + rnd() * 20;
-        const grad = g.createLinearGradient(0, 0, 0, s);
-        grad.addColorStop(0, 'rgba(30, 30, 25, 0.12)');
-        grad.addColorStop(1, 'rgba(30, 30, 25, 0)');
-        g.fillStyle = grad;
-        g.fillRect(x, 0, w, s);
-      }
-    },
-    [1, 1],
-  );
   return {
     hedge: new THREE.MeshStandardMaterial({ map: hedge, roughness: 1 }),
-    stone: new THREE.MeshStandardMaterial({ map: stone, roughness: 0.95 }),
     wood,
   };
 }
@@ -794,9 +908,6 @@ export function buildWorld(scene) {
   sun.shadow.normalBias = 0.03;
   scene.add(sun, sun.target);
 
-  const sky = makeSky();
-  scene.add(sky);
-
   // the ground, everywhere
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ map: grassTexture([180, 180]), roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
@@ -811,8 +922,6 @@ export function buildWorld(scene) {
   baleEndMat.userData = SHARED;
   const walls = wallMaterials();
   for (const m of Object.values(walls)) m.userData = SHARED;
-  const copingMat = new THREE.MeshStandardMaterial({ map: stonesTexture('#a39d90', 19, 500, 2)([1, 1]), roughness: 0.9 });
-  copingMat.userData = SHARED;
   const crownMat = new THREE.MeshStandardMaterial({ map: needleTexture(), color: '#a8b8a0', roughness: 0.95 });
   const barkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), roughness: 1 });
   barkMat.userData = SHARED;
@@ -822,7 +931,7 @@ export function buildWorld(scene) {
 
   const fog = new THREE.Fog('#cfe0ee', 140, 700);
   scene.fog = fog;
-  let stars = null; // (loaded the first time it's wanted)
+  const pictures = new Map(); // the skies' pictures, by id (each loaded the first time it's wanted)
   let wanted = null;
 
   const world = {
@@ -840,47 +949,42 @@ export function buildWorld(scene) {
       scene.add(group);
       buildCourse(group, course);
     },
-    /** Solid (a colour, the haze in it), or a skybox: the stars (a moonlit night) or the day sky (the sun's). */
+    /** Solid (a colour, the haze in it), or one of the skyboxes (skies.js), with its own light and haze. */
     setBackground({ background, skybox, solidColor }) {
       wanted = { background, skybox, solidColor };
-      const night = background === 'skybox' && skybox !== 'day';
-      const light = night ? LIGHTS.night : LIGHTS.day;
+      const sky = background === 'solid' ? null : skyById(skybox);
+      const light = sky?.light ?? DAYLIGHT;
       hemi.color.set(light.sky);
       hemi.groundColor.set(light.ground);
       hemi.intensity = light.hemi;
       sun.color.set(light.sun);
       sun.intensity = light.sunIntensity;
-      sky.visible = background === 'skybox' && skybox === 'day';
-      if (background === 'solid') {
+      fog.color.set(sky ? light.fog : solidColor);
+      if (!sky) {
         scene.background = new THREE.Color(solidColor);
-        fog.color.set(solidColor);
-      } else if (night) {
-        fog.color.set(light.fog);
-        if (!stars) {
-          scene.background = new THREE.Color(light.fog); // (till the picture comes)
-          stars = new THREE.TextureLoader().load(
-            STARS_URL,
-            (tex) => {
-              tex.mapping = THREE.EquirectangularReflectionMapping;
-              tex.colorSpace = THREE.SRGBColorSpace;
-              tex.anisotropy = 8;
-              if (wanted) world.setBackground(wanted);
-            },
-            undefined,
-            () => console.warn('[archery] the skybox picture (img/skybox.jpg) did not load'),
-          );
-          return;
-        }
-        if (stars.image) {
-          scene.background = stars;
-          // (the Milky Way tilted up across the sky, rather than lying along the horizon behind the woods)
-          scene.backgroundRotation.set(1.05, 0.6, 0);
-          scene.backgroundIntensity = 0.9;
-        }
-      } else {
-        scene.background = null;
-        fog.color.set(light.fog);
+        return;
       }
+      if (!pictures.has(sky.id)) {
+        const tex = new THREE.TextureLoader().load(
+          `${import.meta.env.BASE_URL}img/${sky.file}`,
+          () => world.setBackground(wanted),
+          undefined,
+          () => console.warn(`[archery] the skybox picture (img/${sky.file}) did not load`),
+        );
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        pictures.set(sky.id, tex);
+      }
+      const picture = pictures.get(sky.id);
+      if (!picture.image) {
+        scene.background = new THREE.Color(light.fog); // (till the picture comes)
+        return;
+      }
+      scene.background = picture;
+      scene.backgroundIntensity = sky.intensity ?? 1;
+      if (sky.rotation) scene.backgroundRotation.set(...sky.rotation);
+      else scene.backgroundRotation.set(0, (sky.sun - 0.5) * Math.PI * 2 - Math.atan2(SUN.z, SUN.x), 0); // (its sun over the light's)
     },
     /** The moving targets' swing, at round time `t` (s). */
     update(t) {
@@ -916,7 +1020,7 @@ export function buildWorld(scene) {
           g.fillStyle = '#d8e6c8';
           g.fillRect(0, s / 2, s, s / 2);
         },
-        [1, 11],
+        [1, (11 * 104) / 112],
       );
       const lane = new THREE.Mesh(
         new THREE.PlaneGeometry(68, 112),
@@ -926,15 +1030,17 @@ export function buildWorld(scene) {
       lane.position.set(0, 0.002, -48);
       lane.receiveShadow = true;
       group.add(lane);
-      const stripes = new THREE.Mesh(
-        new THREE.PlaneGeometry(68, 112),
+      const stripes = new THREE.Mesh( // (as far as the shooting line)
+        new THREE.PlaneGeometry(68, 104),
         new THREE.MeshBasicMaterial({ map: laneTex, transparent: true, opacity: 0.1, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
       );
       stripes.rotation.x = -Math.PI / 2;
-      stripes.position.set(0, 0.004, -48);
+      stripes.position.set(0, 0.004, -52);
       group.add(stripes);
-      // the shooting box: the line in front, white lines round its sides and back (not to be crossed)
+      // the shooting box: bare earth where you walk, the line in front, white lines round its sides and back (not to be crossed)
       const b = course.bounds;
+      const midZ = (b.minZ + b.maxZ) / 2;
+      group.add(makeTrail([[b.minX, midZ], [b.maxX, midZ]], b.maxZ - b.minZ, BOX_TREAD));
       group.add(groundLine([[b.minX, b.minZ], [b.maxX, b.minZ]], 0.12, whiteLine));
       group.add(groundLine([[b.minX, b.minZ], [b.minX, b.maxZ], [b.maxX, b.maxZ], [b.maxX, b.minZ]], 0.08, whiteLine));
       const postGeo = new THREE.BoxGeometry(0.1, 1.2, 0.1);
@@ -954,17 +1060,15 @@ export function buildWorld(scene) {
       }
     }
 
-    // a trail: a ribbon of trodden earth along its points, white lines down its edges and across its ends
+    // a trail: a ribbon of trodden earth (makeTrail) along its points, white lines down its edges and across its ends
     if (course.path) {
       const { left, right } = pathEdges(course.path, PATH_WIDTH / 2);
-      const earth = new THREE.Mesh(groundStrip(left, right, 0.004), new THREE.MeshStandardMaterial({ color: '#a48c66', roughness: 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-      earth.receiveShadow = true;
-      group.add(earth);
+      group.add(makeTrail(course.path, PATH_WIDTH));
       group.add(groundLine([right[0], ...left], 0.1, whiteLine));
       group.add(groundLine([left.at(-1), ...right.slice().reverse()], 0.1, whiteLine));
     }
 
-    // the garden's and the alley's floors: a lawn inside the hedges, flagstones between the walls
+    // the garden's floor: a lawn inside the hedges, gravel down its middle
     if (course.id === 'garden') {
       const lawn = new THREE.Mesh(new THREE.PlaneGeometry(61, 75), new THREE.MeshStandardMaterial({ map: grassTexture([16, 20], '#5c8d3a'), roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }));
       lawn.rotation.x = -Math.PI / 2;
@@ -977,13 +1081,6 @@ export function buildWorld(scene) {
       gravel.receiveShadow = true;
       group.add(gravel);
     }
-    if (course.id === 'alley') {
-      const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 132), new THREE.MeshStandardMaterial({ map: flagTexture([8, 44]), roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }));
-      floor.rotation.x = -Math.PI / 2;
-      floor.position.set(0, 0.003, -59);
-      floor.receiveShadow = true;
-      group.add(floor);
-    }
 
     // earth banks behind the targets
     world.banks = course.banks ?? [];
@@ -995,22 +1092,13 @@ export function buildWorld(scene) {
       group.add(bank);
     }
 
-    // walls: hedges and stone, with a coping on the stone
+    // walls
     world.walls = [...(course.walls ?? []).map((w) => ({ y: 0, ...w }))];
-    let capLift = 0;
     for (const w of course.walls ?? []) {
       const mesh = new THREE.Mesh(tiledBox(w.w, w.h, w.d, w.kind === 'hedge' ? 1.6 : 2.4), walls[w.kind]);
       mesh.position.set(w.x, (w.y ?? 0) + w.h / 2, w.z);
       mesh.castShadow = mesh.receiveShadow = true;
       group.add(mesh);
-      if (w.kind === 'stone') {
-        // (where walls meet their copings overlap: each a centimetre higher than the last, so no two share a top, which would flicker)
-        capLift = (capLift + 1) % 3;
-        const cap = new THREE.Mesh(tiledBox(w.w + 0.12, 0.12, w.d + 0.12, 1), copingMat);
-        cap.position.set(w.x, (w.y ?? 0) + w.h + 0.06 + capLift * 0.01, w.z);
-        cap.castShadow = true;
-        group.add(cap);
-      }
     }
 
     // the watchtower: four posts, a deck, a rail round it, a ladder

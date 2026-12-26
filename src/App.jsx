@@ -1,13 +1,13 @@
 // The page: the game (game/Game.js) filling the window, Options in the top-left corner (Hud.jsx,
 // menu.js), the round's clock and score at the top (or Practice's note), the cards after a round
-// (the result and a name for its top scores; the best of each course at the foot of Options), and the eye-aim calibration
+// (the result and a name for its top scores; the best of each course in Options → Top Scores), and the eye-aim calibration
 // (eye/EyeWizard.jsx). It starts in Practice; Options → Game → Course starts a round. The settings are kept in
 // localStorage, as are the top scores and each camera's eye calibration. In XR (View Mode → XR:
 // HMD Stereo) the game draws Options and the cards on panels of its own (game/xr.js), from the same
 // models; the aiming settings there are disabled, and the eye tracker and gyro are off.
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import Hud, { useMenuKeys } from './Hud.jsx';
+import Hud, { cardAct, useMenuKeys } from './Hud.jsx';
 import EyeWizard from './eye/EyeWizard.jsx';
 import HeadWizard from './eye/HeadWizard.jsx';
 import { DEFAULT_SIGNS, loadHeadCalibration, saveHeadCalibration, viewOffset, viewportRect } from './eye/head.js';
@@ -21,7 +21,10 @@ import { gyroName, gyroSupported, requestGyro, restoreGyro, subscribeGyro } from
 import { addToBoard, clearBoard, lastName, loadBoard, makesBoard } from './game/leaderboard.js';
 import { COURSES, PRACTICE, courseById } from './game/course.js';
 import { getLastInput, subscribeLastInput, watchXRInput } from './controlsGuide.js';
-import { initSound, playTick, setVolume } from './sound.js';
+import { headerIcons } from './headerLabel.js';
+import Icon from './Icon.jsx';
+import { PERFORMANCE_TOGGLE, getPerf, performancePanel, setPerf, subscribePerf, watchPerf } from './perf.js';
+import { initSound, playPauseChime, playTick, setVolume } from './sound.js';
 import {
   AIM_SENSITIVITY,
   ALLOW_CAMERAS,
@@ -56,6 +59,7 @@ import {
   possibleLabels,
   possibleSliderNames,
   snapToSlider,
+  VIEW_ICONS,
 } from './menu.js';
 
 const SETTINGS_KEY = 'archery.settings';
@@ -87,7 +91,7 @@ const DEFAULTS = {
   headMode: 'off',
   view: 'normal',
   background: 'skybox',
-  skybox: 'stars',
+  skybox: 'space',
   solidColor: SOLID_BACKGROUND,
   vsync: true,
   controllerGuide: false,
@@ -95,11 +99,12 @@ const DEFAULTS = {
   turning: 'smooth',
   movement: 'smooth',
   arrowPath: false,
+  performanceOpen: false, // (the Performance panel, left open)
   ...Object.fromEntries(Object.entries(SLIDERS).map(([k, spec]) => [k, spec.default])),
 };
 const TOGGLES = ['sightPins', 'invertY', 'vsync', 'arrowPath'];
 const DROPDOWNS = { game: ['course'], controls: ['gamepad', 'gyroMode', 'camera', 'eyeMode', 'headMode'], display: ['view', 'background', 'skybox'] };
-const GROUPS = ['game', 'controls', 'display', 'accessibility'];
+const GROUPS = ['game', 'scores', 'controls', 'display', 'accessibility', 'about'];
 const SUBGROUPS = []; // (groups within a group: none now)
 
 function loadSettings() {
@@ -168,7 +173,7 @@ export default function App() {
   const [textSizeDrag, setTextSizeDrag] = useState(null);
   const [snap, setSnap] = useState(null);
   const [boardVersion, setBoardVersion] = useState(0); // (read again after a save or a clear)
-  // the bottom of Options: each course's best round (Practice has none)
+  // Options → Top Scores: each course's best round (Practice has none)
   const topScores = useMemo(
     () =>
       RANKED.map((c) => {
@@ -289,6 +294,8 @@ export default function App() {
       xrResolution: settings.xrResolution,
     });
   }, [settings, gyro, calibrations, inXR]);
+  useEffect(() => watchPerf(settings.performanceOpen), [settings.performanceOpen]);
+  useEffect(() => setPerf({ vsync: settings.vsync }), [settings.vsync]);
   useEffect(() => {
     menuNav.open = open;
     game.current?.setPaused('menu', open);
@@ -308,6 +315,14 @@ export default function App() {
   const headCalHome = useMemo(() => (headHome ? { ...(headCal ?? {}), home: headHome } : headCal), [headCal, headHome]);
   useEffect(() => game.current?.setHeadCalibration(headCalHome), [headCalHome]);
   useEffect(() => game.current?.setPaused('headWizard', headWizard), [headWizard]);
+  // the game pausing (Options, a calibration) or going on again: a soft chime each way
+  const paused = open || anyWizard;
+  const wasPaused = useRef(paused);
+  useEffect(() => {
+    if (wasPaused.current === paused) return;
+    wasPaused.current = paused;
+    playPauseChime(paused);
+  }, [paused]);
   // the display's real size (either calibration sets it), for Head Tracking's Window
   useEffect(() => {
     if (!anyWizard) game.current?.setSettings({ headDisplay: loadDisplay() });
@@ -436,8 +451,9 @@ export default function App() {
   }, [name, result]);
   const card = !open && !anyWizard && phase === 'done';
   useEffect(() => {
-    cardNav.primary = cardNav.secondary = cardNav.tertiary = cardNav.prev = cardNav.next = null;
+    cardNav.act = cardNav.primary = cardNav.secondary = cardNav.tertiary = cardNav.prev = cardNav.next = null;
     if (!card) return;
+    cardNav.act = cardAct;
     cardNav.primary = qualifies ? saveScore : () => startRound();
     cardNav.secondary = cardNav.tertiary = toPractice;
   }, [card, qualifies, saveScore, startRound, toPractice]);
@@ -465,10 +481,13 @@ export default function App() {
   const sliderNames = useMemo(() => possibleSliderNames(labelEnv), [labelEnv]);
   const menuState = { ...settings, textSize: textSizeDrag ?? settings.textSize, groups, dropdowns, clearArmed };
   const items = open ? menuItems(menuState, env) : [];
-  const optionsShown = optionsPanel({ open, items, labels, sliderNames, status: open ? statusLine(snap, env) : null });
+  const optionsShown = optionsPanel({ open, items, labels, sliderNames });
   // (the View panel beneath Options, where a headset can be used: the headset, into XR; in XR, the monitor, out)
   const viewShown = xrSupported || inXR ? viewPanel(inXR) : null;
-  const panels = viewShown ? [optionsShown, viewShown] : [optionsShown];
+  // (Performance, last: opened, watched and closed without pausing; perf.js, its frames measured by Game.js)
+  const perf = useSyncExternalStore(subscribePerf, getPerf);
+  const performanceShown = performancePanel({ open: settings.performanceOpen, perf });
+  const panels = [optionsShown, ...(viewShown ? [viewShown] : []), performanceShown];
 
   const closeMenu = () => {
     setOpen(false);
@@ -506,6 +525,10 @@ export default function App() {
         game.current
           ?.enterXR()
           .catch((e) => setXrProblem(e?.message || "The headset wouldn't start"));
+      return;
+    }
+    if (id === PERFORMANCE_TOGGLE) {
+      set({ performanceOpen: !settings.performanceOpen }); // (Options, and the game, left as they are)
       return;
     }
     if (id === MENU_TOGGLE) {
@@ -622,18 +645,21 @@ export default function App() {
         selectRef.current(MENU_TOGGLE);
       } else if (e.code === 'Space' && cardNav.primary && !open) {
         e.preventDefault();
-        cardNav.primary();
+        if (!cardNav.act?.('press')) cardNav.primary(); // (the button lit, or the card's main one)
       } else if (e.code === 'KeyH' && !inXR && settings.camera) {
         // H: Calibrate Head Tracking
         e.preventDefault();
         openCalibration('head');
-      } else if (e.code === 'KeyC' && !inXR && settings.camera) {
+      } else if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey && !inXR && settings.camera) {
         // C: Calibrate Head Turning
         e.preventDefault();
         openCalibration('aim');
       } else if (e.code === 'KeyP' && cardNav.tertiary && !open) {
         e.preventDefault();
         cardNav.tertiary();
+      } else if (cardNav.act && !open && /^Arrow/.test(e.code)) {
+        e.preventDefault();
+        cardNav.act(e.code.slice(5).toLowerCase());
       } else if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && cardNav.prev && !open) {
         e.preventDefault();
         (e.code === 'ArrowLeft' ? cardNav.prev : cardNav.next)();
@@ -656,6 +682,7 @@ export default function App() {
     game.current?.setXRPanels({
       menu: inXR && open ? optionsShown : null,
       view: inXR && open ? viewShown : null,
+      performance: inXR && (open || settings.performanceOpen) ? performanceShown : null,
       card: xrCard,
       onMenu: (id) => selectRef.current(id),
       onCard: (id) => cardSelectRef.current(id),
@@ -664,18 +691,28 @@ export default function App() {
   });
 
   const sbs = SCREEN_STEREO_VIEWS.includes(settings.view) ? (settings.view === 'sbs' ? 'half' : 'full') : null;
+  // the Header Label's mode icons (headerLabel.js): the View Mode, the input last touched, then Gyro Turning, Head Turning and Head Tracking while on
+  const headerIconNames = headerIcons({
+    view: VIEW_ICONS[settings.view],
+    input,
+    gyro: Boolean(gyro) && !inXR && settings.gyroMode !== 'off',
+    headTurning: Boolean(settings.camera) && !inXR && settings.eyeMode !== 'off',
+    headTracking: Boolean(settings.camera) && !inXR && settings.headMode !== 'off',
+  });
   const playing = phase === 'playing' || phase === 'countdown';
   return (
     <div className="game-root">
       <div className="game-view" ref={container} />
       <canvas className="game-overlay" ref={overlay} />
-      {playing && !card && <Eyes sbs={sbs}>{<RoundHud snap={snap} />}</Eyes>}
-      {phase === 'practice' && !card && <Eyes sbs={sbs}>{<PracticeHud snap={snap} />}</Eyes>}
+      {playing && !card && <Eyes sbs={sbs}>{<RoundHud snap={snap} icons={headerIconNames} />}</Eyes>}
+      {phase === 'practice' && !card && <Eyes sbs={sbs}>{<PracticeHud snap={snap} icons={headerIconNames} />}</Eyes>}
       {card && (
         <div className="card-layer">
           <ResultCard result={result} qualifies={qualifies} name={name} setName={setName} onSave={saveScore} onPlay={() => startRound()} onPractice={toPractice} />
         </div>
       )}
+      {/* paused: everything but the menu dimmed (threejs-ui); in XR the page isn't what's seen */}
+      {paused && !inXR && <div className="menu-dim" aria-hidden="true" />}
       <Hud panels={panels} onSelect={onSelect} sbs={sbs} resizable />
       {wizard && (
         <EyeWizard
@@ -727,16 +764,6 @@ export default function App() {
   );
 }
 
-/** Options' status line: the round, and how it's aimed. */
-function statusLine(snap, env) {
-  if (!snap) return null;
-  const lines = [];
-  if (snap.phase === 'playing' || snap.phase === 'countdown') lines.push(`Paused: ${snap.courseName}, ${clock(snap.time)} left, ${snap.score} points, ${snap.hits} / ${snap.total} targets`);
-  else if (snap.phase === 'practice') lines.push('Practice: choose a Course for a round');
-  if (env.gyro.name) lines.push(`Gyro: ${env.gyro.name}`);
-  return lines;
-}
-
 /** Its children once, or in 3D: SBS a copy for each eye (as the panels are). */
 function Eyes({ sbs, children }) {
   if (!sbs) return children;
@@ -751,25 +778,32 @@ function Eyes({ sbs, children }) {
   );
 }
 
-function RoundHud({ snap }) {
+/** The Header Label's mode icons (headerLabel.js), its first part; none, no part. */
+function HeaderIcons({ icons }) {
+  if (!icons.length) return null;
+  return (
+    <span className="header-icons">
+      {icons.map((name) => (
+        <Icon key={name} name={name} />
+      ))}
+    </span>
+  );
+}
+
+/** The Header Label in a round: the mode icons, the clock, the score, the targets and the arrows. */
+function RoundHud({ snap, icons }) {
   if (!snap) return null;
   const low = snap.time <= 10;
   return (
     <>
-      <div className="round-hud">
-        <span className={`chip time${low ? ' low' : ''}`}>{clock(Math.ceil(snap.time))}</span>
-        <span className="chip">
-          <b>{snap.score}</b> points
+      <div className="header-label">
+        <HeaderIcons icons={icons} />
+        <span className={`header-part time${low ? ' low' : ''}`}>{clock(Math.ceil(snap.time))}</span>
+        <span className="header-part">{snap.score} points</span>
+        <span className="header-part">
+          {snap.hits} / {snap.total} targets
         </span>
-        <span className="chip">
-          <b>
-            {snap.hits} / {snap.total}
-          </b>{' '}
-          targets
-        </span>
-        <span className="chip">
-          <b>{snap.arrows}</b> arrows
-        </span>
+        <span className="header-part">{snap.arrows} arrows</span>
       </div>
       {snap.phase === 'countdown' && <div className="countdown">{Math.ceil(snap.countdown)}</div>}
       {snap.paused && <div className="hint">Paused</div>}
@@ -778,13 +812,14 @@ function RoundHud({ snap }) {
 }
 
 
-/** Practice: a Practice chip. */
-function PracticeHud({ snap }) {
+/** The Header Label in Practice: the mode icons and Practice. */
+function PracticeHud({ snap, icons }) {
   if (!snap) return null;
   return (
     <>
-      <div className="round-hud">
-        <span className="chip">
+      <div className="header-label">
+        <HeaderIcons icons={icons} />
+        <span className="header-part">
           <b>Practice</b>
         </span>
       </div>
@@ -794,6 +829,9 @@ function PracticeHud({ snap }) {
 }
 
 function ResultCard({ result, qualifies, name, setName, onSave, onPlay, onPractice }) {
+  // its main button lit as it comes up, and again once the score's saved (a top score: the name, by autoFocus)
+  const again = useRef(null);
+  useEffect(() => again.current?.focus({ focusVisible: true }), [qualifies]);
   if (!result) return null;
   return (
     <div className="card">
@@ -846,11 +884,14 @@ function ResultCard({ result, qualifies, name, setName, onSave, onPlay, onPracti
             <button className="menu-btn primary" type="submit">
               Save
             </button>
+            <button className="menu-btn" type="button" onClick={onPractice}>
+              Practice
+            </button>
           </form>
         </>
       ) : (
         <div className="card-buttons">
-          <button className="menu-btn primary" onClick={onPlay}>
+          <button ref={again} className="menu-btn primary" onClick={onPlay}>
             Play Again
           </button>
           <button className="menu-btn" onClick={onPractice}>

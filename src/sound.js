@@ -163,6 +163,18 @@ function chime(notes, gap = 0.09, gain = 0.08, dur = 0.35) {
   });
 }
 
+/**
+ * The game pausing (`down`: three soft notes falling, A5 E5 C5) or going on again (rising, C5 E5 A5):
+ * physics-sandbox-threejs's.
+ */
+let lastPause = -Infinity;
+export function playPauseChime(down) {
+  const now = performance.now();
+  if (now - lastPause < 80) return; // (a quick flip back and forth: once)
+  lastPause = now;
+  chime(down ? [880, 659.25, 523.25] : [523.25, 659.25, 880], 0.055, 0.018, 0.16);
+}
+
 /** A target scored: a rising chime, brighter for a ten. */
 export const playScore = (ring) => chime(ring >= 10 ? [784, 988, 1175, 1568] : ring >= 8 ? [784, 988, 1175] : [659, 784]);
 /** The countdown's beeps (`go`: the last, higher). */

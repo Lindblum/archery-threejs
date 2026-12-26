@@ -2,7 +2,8 @@
 // (its moves while the pointer is locked to the view), and the gamepad chosen in Controls →
 // Gamepad. While Options is open, the gamepad steps through it instead (as earth-threejs's:
 // the D-pad or a stick steps, A presses, B goes back, Start opens and closes it); while a card is
-// up (a round's result), A, B and X are the card's (cardNav).
+// up (a round's result), the D-pad and the sticks step through its buttons, A presses the one lit, B and
+// X are Practice (cardNav).
 //
 // Bow controls:
 //   Mouse: hold the left button to raise the bow and pull back; let go to loose. The right button
@@ -42,7 +43,7 @@ const STICK_YAW_DPS = 200;
 const STICK_PITCH_DPS = 130;
 
 /** What a card shows does on the pad's A / B (set by App.jsx while a card is up). */
-export const cardNav = { primary: null, secondary: null, tertiary: null, prev: null, next: null };
+export const cardNav = { act: null, primary: null, secondary: null, tertiary: null, prev: null, next: null };
 
 const live = (v) => (Math.abs(v) < DEAD ? 0 : (Math.sign(v) * (Math.abs(v) - DEAD)) / (1 - DEAD));
 
@@ -243,9 +244,21 @@ export class Input {
     if (down(START)) menuNav.select?.(MENU_TOGGLE);
     const [lx = 0, ly = 0, rx = 0, ry = 0] = pad.axes;
     if (menuNav.open) {
-      this.menuSteps(pad, pressed, down, dt);
+      if (down(A)) menuNav.act?.('press');
+      if (down(B)) menuNav.act?.('back', { exit: true });
+      this.steps(menuNav.act, pad, pressed, dt);
       return intent;
     }
+    if (cardNav.act) {
+      if (down(A) && !cardNav.act('press')) cardNav.primary?.();
+      if (down(B)) cardNav.secondary?.();
+      if (down(X)) cardNav.tertiary?.();
+      // (a stick still held from the round steps nothing till it's let go)
+      if (this.cardReady) this.steps(cardNav.act, pad, pressed, dt);
+      else this.cardReady = !Object.values(this.directions(pad, pressed)).some(Boolean);
+      return intent;
+    }
+    this.cardReady = false;
     this.releaseSteps();
     if (down(A)) cardNav.primary?.();
     if (down(B)) cardNav.secondary?.();
@@ -282,30 +295,32 @@ export class Input {
     return intent;
   }
 
-  /** Options open: the D-pad and the sticks step through it, A presses, B goes back. */
-  menuSteps(pad, pressed, down, dt) {
+  /** Which ways the D-pad and the sticks are pushed: { up, down, left, right }. */
+  directions(pad, pressed) {
     const [lx = 0, ly = 0, rx = 0, ry = 0] = pad.axes;
-    if (down(A)) menuNav.act?.('press');
-    if (down(B)) menuNav.act?.('back');
     const stick = (x, y) => (Math.max(Math.abs(x), Math.abs(y)) < STEP_AT ? null : Math.abs(y) >= Math.abs(x) ? (y < 0 ? 'up' : 'down') : x < 0 ? 'left' : 'right');
     const sticks = [stick(lx, ly), stick(rx, ry)];
-    const dirs = { up: pressed[UP], down: pressed[DOWN], left: pressed[LEFT], right: pressed[RIGHT] };
-    for (const dir of Object.keys(dirs)) {
-      const on = dirs[dir] || sticks.includes(dir);
+    const on = (button, dir) => Boolean(pressed[button]) || sticks.includes(dir);
+    return { up: on(UP, 'up'), down: on(DOWN, 'down'), left: on(LEFT, 'left'), right: on(RIGHT, 'right') };
+  }
+
+  /** The D-pad and the sticks step through Options or the result card (`act`: menuNav's or cardNav's), repeating while held. */
+  steps(act, pad, pressed, dt) {
+    for (const [dir, on] of Object.entries(this.directions(pad, pressed))) {
       if (!on) {
-        if (this.held[dir] != null) menuNav.act?.(dir, { release: true });
+        if (this.held[dir] != null) act?.(dir, { release: true });
         delete this.held[dir];
         continue;
       }
       if (this.held[dir] == null) {
         this.held[dir] = 0;
-        menuNav.act?.(dir);
+        act?.(dir);
         continue;
       }
       const was = this.held[dir];
       this.held[dir] += dt;
       const n = (t) => (t < REPEAT_DELAY ? 0 : Math.floor((t - REPEAT_DELAY) / REPEAT_EVERY) + 1);
-      if (n(this.held[dir]) > n(was)) menuNav.act?.(dir, { repeat: true });
+      if (n(this.held[dir]) > n(was)) act?.(dir, { repeat: true });
     }
   }
 

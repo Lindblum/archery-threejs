@@ -1,6 +1,6 @@
 // Arrows in flight: each falls under gravity, turned along its flight, and is checked each frame
 // along the stretch it travelled against the targets' faces and bosses, the trees, the walls
-// (hedges, stone, the tower's deck), the hay bales, the earth banks and the ground. Where it strikes it sticks, its tip sunk in (in a target, it moves with it), and
+// (hedges, the tower's deck), the hay bales, the earth banks and the ground. Where it strikes it sticks, its tip sunk in (in a target, it moves with it), and
 // stays for the rest of the round: arrows are only gathered up when a new round starts.
 
 import * as THREE from 'three';
@@ -102,7 +102,7 @@ export class Arrows {
 
   /**
    * Moves the flying arrows on by `dt` s. `world`: { targets, trees }. `onHit(arrow, hit)` for each
-   * that strikes: hit { kind: 'face' | 'boss' | 'wood' | 'stone' | 'hedge' | 'ground', target?, r? (m from the face's
+   * that strikes: hit { kind: 'face' | 'boss' | 'wood' | 'hedge' | 'ground', target?, r? (m from the face's
    * middle), point, distance (m from where it was loosed) }.
    */
   update(dt, world, onHit) {
