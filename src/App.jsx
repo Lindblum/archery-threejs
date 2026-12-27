@@ -1,21 +1,17 @@
 // The page: the game (game/Game.js) filling the window, Options in the top-left corner (Hud.jsx,
 // menu.js), the round's clock and score at the top (or Practice's note), the cards after a round
-// (the result and a name for its top scores; the best of each course in Options → Top Scores), and the eye-aim calibration
-// (eye/EyeWizard.jsx). It starts in Practice; Options → Game → Course starts a round. The settings are kept in
-// localStorage, as are the top scores and each camera's eye calibration. In XR (View Mode → XR:
+// (the result and a name for its top scores; the best of each course in Options → Top Scores), and the camera's
+// panel (eye/CameraPanel.jsx). It starts in Practice; Options → Game → Course starts a round. The settings are kept in
+// localStorage, as are the top scores and each camera's home position. In XR (View Mode → XR:
 // HMD Stereo) the game draws Options and the cards on panels of its own (game/xr.js), from the same
 // models; the aiming settings there are disabled, and the eye tracker and gyro are off.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Hud, { cardAct, useMenuKeys } from './Hud.jsx';
-import EyeWizard, { headOutline } from './eye/EyeWizard.jsx';
+import CameraPanel from './eye/CameraPanel.jsx';
 import { HeadGuide } from './eye/headGuide.js';
-import HeadWizard from './eye/HeadWizard.jsx';
-import { loadHeadCalibration, saveHeadCalibration, viewportRect } from './eye/head.js';
-import { loadSeat, seatPlace } from './eye/position.js';
-import { displayModel, loadDisplay } from './eye/display.js';
+import { homePlace, loadHome } from './eye/position.js';
 import { EyeTracker, allowCameras, cameraError, listCameras } from './eye/tracker.js';
-import { GazeFilter, predictGaze, usableCalibration } from './eye/calibration.js';
 import { Game } from './game/Game.js';
 import { cardNav } from './game/input.js';
 import { gyroName, gyroSupported, requestGyro, restoreGyro, subscribeGyro } from './game/gyro.js';
@@ -35,7 +31,6 @@ import {
   HEAD_PARALLAX,
   HEAD_SMOOTHING,
   GAME_FOV,
-  HEAD_WINDOW,
   GYRO_SENSITIVITY,
   EYE_SENSITIVITY,
   MENU_TOGGLE,
@@ -67,7 +62,6 @@ import {
 } from './menu.js';
 
 const SETTINGS_KEY = 'archery.settings';
-const CALIBRATION_KEY = 'archery.eyeCalibration';
 
 const SLIDERS = {
   aimSensitivity: AIM_SENSITIVITY,
@@ -76,7 +70,6 @@ const SLIDERS = {
   eyeSmoothing: EYE_SMOOTHING,
   headParallax: HEAD_PARALLAX,
   headSmoothing: HEAD_SMOOTHING,
-  headWindow: HEAD_WINDOW,
   gameFov: GAME_FOV,
   stereoDepth: STEREO_DEPTH,
   stereoConvergence: STEREO_CONVERGENCE,
@@ -92,8 +85,9 @@ const DEFAULTS = {
   invertY: false,
   gyroMode: 'off',
   camera: '',
-  eyeMode: 'off',
-  headMode: 'off',
+  headTracking: false,
+  headTurning: false,
+  trackAiming: false, // (Only Track While Aiming)
   theme: null, // (none chosen: the system's light or dark, theme.js)
   view: 'normal',
   background: 'skybox',
@@ -108,8 +102,8 @@ const DEFAULTS = {
   performanceOpen: false, // (the Performance panel, left open)
   ...Object.fromEntries(Object.entries(SLIDERS).map(([k, spec]) => [k, spec.default])),
 };
-const TOGGLES = ['sightPins', 'invertY', 'vsync', 'arrowPath'];
-const DROPDOWNS = { game: ['course'], controls: ['gamepad', 'gyroMode', 'camera', 'eyeMode', 'headMode'], display: ['theme', 'view', 'background', 'skybox'] };
+const TOGGLES = ['sightPins', 'invertY', 'vsync', 'arrowPath', 'headTracking', 'headTurning', 'trackAiming'];
+const DROPDOWNS = { game: ['course'], controls: ['gamepad', 'gyroMode', 'camera'], display: ['theme', 'view', 'background', 'skybox'] };
 const GROUPS = ['game', 'scores', 'controls', 'display', 'accessibility', 'about'];
 const SUBGROUPS = []; // (groups within a group: none now)
 
@@ -121,23 +115,21 @@ function loadSettings() {
     // (nothing kept)
   }
   const out = { ...DEFAULTS, ...saved };
-  if (out.eyeMode === 'crosshair') out.eyeMode = 'steer'; // (Crosshair is gone: the eyes only turn the view)
-  if (saved.headTrack !== undefined && saved.headMode === undefined) out.headMode = saved.headTrack ? 'move' : 'off'; // (Head Tracking was a switch)
-  delete out.headTrack;
-  if (saved.eyeTrack === false) out.eyeMode = 'off'; // (Eye Tracking's switch is gone: Head Turning's Off is it)
+  // (Head Turning was Off, While Drawn or Always, with Eye Tracking's own switch before that)
+  if (saved.headTurning === undefined && saved.eyeMode) {
+    out.headTurning = saved.eyeMode !== 'off' && saved.eyeTrack !== false;
+    out.trackAiming = out.headTurning && saved.eyeMode === 'drawn';
+  }
+  delete out.eyeMode;
+  // (Head Tracking was Off, Move or Window; it's what Move was)
+  if (saved.headTracking === undefined && saved.headMode) out.headTracking = saved.headMode !== 'off';
+  delete out.headMode;
+  delete out.headWindow;
   delete out.eyeTrack;
   if (XR_VIEWS.includes(out.view)) out.view = 'normal'; // (XR is entered by a press, not on load)
   for (const [k, spec] of Object.entries(SLIDERS)) out[k] = snapToSlider(spec, saved[k]);
   return out;
 }
-
-const loadCalibrations = () => {
-  try {
-    return JSON.parse(localStorage.getItem(CALIBRATION_KEY)) ?? {};
-  } catch {
-    return {};
-  }
-};
 
 /** `id` added to the list, or taken out if there; added, it closes the others at its level (threejs-ui). */
 const toggleAlone = (id, siblings) => (list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list.filter((x) => !siblings.includes(x)), id]);
@@ -190,24 +182,14 @@ export default function App() {
   );
   const [saved, setSaved] = useState(null); // the place the last round took on the board
   const [name, setName] = useState(lastName);
-  // Camera Tracking Calibration (one panel): which feature's map and steps it shows ('aim': Head
-  // Aiming, eye/EyeWizard.jsx; 'head': Head Tracking, eye/HeadWizard.jsx; null: closed), and which of
-  // its sections is open
-  const [calTask, setCalTask] = useState(() => (import.meta.env.DEV && new URLSearchParams(location.search).has('wizard') ? 'aim' : null));
-  const [calOpen, setCalOpen] = useState('camera');
-  const wizard = calTask === 'aim';
-  const openCalibration = (section) => {
+  // Camera Tracking (eye/CameraPanel.jsx), open or not
+  const [cameraPanel, setCameraPanel] = useState(() => import.meta.env.DEV && new URLSearchParams(location.search).has('wizard'));
+  const openCameraPanel = () => {
     setOpen(false);
-    setCalOpen(section);
-    setCalTask((t) => (section === 'aim' || section === 'head' ? section : t ?? 'head'));
-  };
-  const onCalSection = (section) => {
-    setCalOpen(section);
-    if (section === 'aim' || section === 'head') setCalTask(section);
+    setCameraPanel(true);
   };
   const [cameras, setCameras] = useState([]);
   const [cameraProblem, setCameraProblem] = useState(null);
-  const [calibrations, setCalibrations] = useState(loadCalibrations);
   const [gyroStatus, setGyroStatus] = useState(null);
   const [trackerStatus, setTrackerStatus] = useState('off');
   const gyro = useSyncExternalStore(subscribeGyro, gyroName);
@@ -286,11 +268,12 @@ export default function App() {
       gyroMode: gyro && !inXR ? settings.gyroMode : 'off',
       gyroSensitivity: settings.gyroSensitivity,
       eyeSensitivity: settings.eyeSensitivity,
-      eyeMode: settings.camera && !inXR ? settings.eyeMode : 'off', // (uncalibrated, it aims by the display's geometry)
-      headMode: settings.camera && !inXR ? settings.headMode : 'off',
+      eyeSmoothing: settings.eyeSmoothing,
+      headTracking: Boolean(settings.camera) && !inXR && settings.headTracking,
+      headTurning: Boolean(settings.camera) && !inXR && settings.headTurning,
+      trackAiming: settings.trackAiming,
       headParallax: settings.headParallax,
       headSmoothing: settings.headSmoothing,
-      headWindow: settings.headWindow,
       gameFov: settings.gameFov,
       sightPins: settings.sightPins,
       vibration: settings.vibration,
@@ -302,41 +285,27 @@ export default function App() {
       bowSway: settings.bowSway,
       xrResolution: settings.xrResolution,
     });
-  }, [settings, gyro, calibrations, inXR]);
+  }, [settings, gyro, inXR]);
   useEffect(() => watchPerf(settings.performanceOpen), [settings.performanceOpen]);
   useEffect(() => setPerf({ vsync: settings.vsync }), [settings.vsync]);
   useEffect(() => {
     menuNav.open = open;
     game.current?.setPaused('menu', open);
   }, [open]);
-  useEffect(() => game.current?.setPaused('wizard', wizard), [wizard]);
-  // Calibrate Head Tracking (eye/HeadWizard.jsx), and this camera's calibration from it
-  const headWizard = calTask === 'head';
-  const anyWizard = wizard || headWizard;
-  const [headCal, setHeadCal] = useState(null);
-  useEffect(() => setHeadCal(loadHeadCalibration(settings.camera)), [settings.camera]);
-  // home is one place for both calibrations: your home position (Set Home Position, in either; the
-  // head calibration's still spell sets it too), else the head calibration's own (from before)
-  const headHome = useMemo(() => {
-    const seat = anyWizard ? null : loadSeat(settings.camera);
-    return seat ? seatPlace(seat, tracker.fov) : null;
-  }, [settings.camera, anyWizard, headCal, tracker]);
-  const headCalHome = useMemo(() => (headHome ? { ...(headCal ?? {}), home: headHome } : headCal), [headCal, headHome]);
-  useEffect(() => game.current?.setHeadCalibration(headCalHome), [headCalHome]);
-  useEffect(() => game.current?.setPaused('headWizard', headWizard), [headWizard]);
-  // the game pausing (Options, a calibration) or going on again: a soft chime each way
-  const paused = open || anyWizard;
+  useEffect(() => game.current?.setPaused('camera', cameraPanel), [cameraPanel]);
+  // home, for Head Tracking and Head Turning (Set Home Position, in the panel)
+  useEffect(() => {
+    const home = loadHome(settings.camera);
+    game.current?.setHome(home && { ...home, place: homePlace(home, tracker.fov) });
+  }, [settings.camera, cameraPanel, tracker]);
+  // the game pausing (Options, Camera Tracking) or going on again: a soft chime each way
+  const paused = open || cameraPanel;
   const wasPaused = useRef(paused);
   useEffect(() => {
     if (wasPaused.current === paused) return;
     wasPaused.current = paused;
     playPauseChime(paused);
   }, [paused]);
-  // the display's real size (either calibration sets it), for Head Tracking's Window
-  useEffect(() => {
-    if (!anyWizard) game.current?.setSettings({ headDisplay: loadDisplay() });
-  }, [anyWizard]);
-
   // the cameras (their names come once one has been allowed)
   useEffect(() => {
     const read = () => listCameras().then(setCameras).catch(() => {});
@@ -355,15 +324,10 @@ export default function App() {
 
   // (development only: ?wizard with no camera chosen takes the first)
   useEffect(() => {
-    if (import.meta.env.DEV && wizard && !settings.camera && cameras[0]) set({ camera: cameras[0].deviceId });
-  }, [wizard, cameras, settings.camera]);
-  // the eye tracker: on while calibrating, or while Head Turning is on with a calibration for the camera
-  // (one made before Head Turning followed the head is set aside: it needs doing again)
-  const calibration = usableCalibration(calibrations[settings.camera]) ? calibrations[settings.camera] : null;
-  const eyeOn = Boolean(settings.camera) && !inXR && (wizard || settings.eyeMode !== 'off');
-  // (and while Head Tracking is on: it needs no calibration, only the face's place)
-  const headOn = Boolean(settings.camera) && !inXR && (headWizard || settings.headMode !== 'off');
-  const trackerOn = eyeOn || headOn;
+    if (import.meta.env.DEV && cameraPanel && !settings.camera && cameras[0]) set({ camera: cameras[0].deviceId });
+  }, [cameraPanel, cameras, settings.camera]);
+  // the face tracker: on while its panel's open, or Head Tracking or Head Turning is on
+  const trackerOn = Boolean(settings.camera) && !inXR && (cameraPanel || settings.headTracking || settings.headTurning);
   useEffect(() => {
     if (trackerOn) tracker.start(settings.camera);
     else tracker.stop();
@@ -371,47 +335,15 @@ export default function App() {
   useEffect(() => game.current?.setHeadSource(() => tracker.latest), [tracker]);
   useEffect(() => () => tracker.stop(), [tracker]);
   // the head near the edge of the camera's picture, or out of it: its outline over the game (eye/headGuide.js)
-  const guideOn = trackerOn && !anyWizard;
+  const guideOn = trackerOn && !cameraPanel;
   useEffect(() => {
     const guide = new HeadGuide();
     game.current?.setTrackGuide(() => {
       if (!guideOn || tracker.status !== 'on') return null;
       const { videoWidth: vw, videoHeight: vh } = tracker.video;
-      if (!vw || !vh) return null;
-      return guide.update(tracker.latest, performance.now(), (latest) => headOutline(latest, vw, vh, tracker.fov), vw / vh);
+      return vw && vh ? guide.update(tracker.latest, performance.now(), vw, vh) : null;
     });
   }, [guideOn, tracker, settings.camera]);
-
-  // where the face points, smoothed, for the game
-  const smoothing = useRef(settings.eyeSmoothing);
-  smoothing.current = settings.eyeSmoothing;
-  useEffect(() => {
-    const filter = new GazeFilter();
-    let last = null;
-    // with no calibration, a rough aim: the face's ray where it meets the display (its size and the
-    // camera's place, from the calibration screens), then that place within the browser's rectangle
-    const display = calibration ? null : loadDisplay();
-    const rough = display && displayModel(display);
-    const roughGuess = (features) => {
-      const d = predictGaze(rough, features);
-      if (!d) return null;
-      const v = viewportRect();
-      return { x: (d.x - v.x) / v.w, y: (d.y - v.y) / v.h };
-    };
-    game.current?.setEyeSource(() => {
-      const l = tracker.latest;
-      const now = performance.now();
-      if (!l) return null;
-      if (l.face) {
-        if (l.time !== last?.time) {
-          const guess = calibration ? predictGaze(calibration, l.features) : roughGuess(l.features);
-          const p = guess && filter.filter(guess, l.time, smoothing.current);
-          if (p) last = { time: l.time, p };
-        }
-      }
-      return last && now - last.time < 400 ? last.p : null;
-    });
-  }, [calibration, tracker, anyWizard]);
 
   // the cards' buttons on the pad (A, B) and the keys (Space)
   const phase = snap?.phase ?? 'practice';
@@ -434,7 +366,7 @@ export default function App() {
     setSaved({ place: addToBoard(entry), date: entry.date });
     setBoardVersion((v) => v + 1);
   }, [name, result]);
-  const card = !open && !anyWizard && phase === 'done';
+  const card = !open && !cameraPanel && phase === 'done';
   useEffect(() => {
     cardNav.act = cardNav.primary = cardNav.secondary = cardNav.tertiary = cardNav.prev = cardNav.next = null;
     if (!card) return;
@@ -456,10 +388,8 @@ export default function App() {
       gyro: { supported: gyroSupported(), name: gyro, status: gyroStatus },
       cameras,
       cameraError: cameraProblem,
-      eye: { calibrated: Boolean(calibration), error: calibration ? calibration.error * calibration.width : 0 },
-      head: { calibrated: Boolean(headCal) },
     }),
-    [input, phase, course, pads, gyro, gyroStatus, cameras, cameraProblem, calibration, xrSupported, inXR, topScores],
+    [input, phase, course, pads, gyro, gyroStatus, cameras, cameraProblem, xrSupported, inXR, topScores],
   );
   const labelEnv = useMemo(() => ({ views: env.views }), [env.views]);
   const labels = useMemo(() => possibleLabels(labelEnv), [labelEnv]);
@@ -603,7 +533,7 @@ export default function App() {
           .catch(() => setGyroStatus('Not Found'));
         break;
       case 'calibrate':
-        openCalibration('camera');
+        openCameraPanel();
         break;
       default:
     }
@@ -611,10 +541,10 @@ export default function App() {
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
   useMenuKeys(selectRef);
-  // Alt + 2: Normal; Alt + 3: 3D: SBS (Half) (not while calibrating)
+  // Alt + 2: Normal; Alt + 3: 3D: SBS (Half) (not in Camera Tracking)
   useViewKeys({
     view: inXR ? 'hmd' : settings.view,
-    views: anyWizard ? [] : env.views,
+    views: cameraPanel ? [] : env.views,
     pick: (next) => {
       playTick();
       if (inXR) {
@@ -634,7 +564,7 @@ export default function App() {
   // keys: Enter / Esc, Options; Space, the card's button
   useEffect(() => {
     const onKey = (e) => {
-      if (e.repeat || e.defaultPrevented || anyWizard || e.target.closest?.('input, textarea, select')) return;
+      if (e.repeat || e.defaultPrevented || cameraPanel || e.target.closest?.('input, textarea, select')) return;
       if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Escape') {
         // (the Esc that freed the mouse: it has opened Options already)
         if (e.code === 'Escape' && performance.now() - lockLostAt.current < 300) return;
@@ -643,14 +573,10 @@ export default function App() {
       } else if (e.code === 'Space' && cardNav.primary && !open) {
         e.preventDefault();
         if (!cardNav.act?.('press')) cardNav.primary(); // (the button lit, or the card's main one)
-      } else if (e.code === 'KeyH' && !inXR && settings.camera) {
-        // H: Calibrate Head Tracking
-        e.preventDefault();
-        openCalibration('head');
       } else if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey && !inXR && settings.camera) {
-        // C: Calibrate Head Turning
+        // C: Camera Tracking
         e.preventDefault();
-        openCalibration('aim');
+        openCameraPanel();
       } else if (e.code === 'KeyP' && cardNav.tertiary && !open) {
         e.preventDefault();
         cardNav.tertiary();
@@ -664,7 +590,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [anyWizard, open, inXR, settings.camera]);
+  }, [cameraPanel, open, inXR, settings.camera]);
 
   // XR: Options and the cards on the game's own panels
   const onCardSelect = (id) => {
@@ -693,8 +619,8 @@ export default function App() {
     view: VIEW_ICONS[settings.view],
     input,
     gyro: Boolean(gyro) && !inXR && settings.gyroMode !== 'off',
-    headTurning: Boolean(settings.camera) && !inXR && settings.eyeMode !== 'off',
-    headTracking: Boolean(settings.camera) && !inXR && settings.headMode !== 'off',
+    headTurning: Boolean(settings.camera) && !inXR && settings.headTurning,
+    headTracking: Boolean(settings.camera) && !inXR && settings.headTracking,
   });
   const playing = phase === 'playing' || phase === 'countdown';
   return (
@@ -711,51 +637,8 @@ export default function App() {
       {/* paused: everything but the menu dimmed (threejs-ui); in XR the page isn't what's seen */}
       {paused && !inXR && <div className="menu-dim" aria-hidden="true" />}
       <Hud panels={panels} onSelect={onSelect} sbs={sbs} resizable />
-      {wizard && (
-        <EyeWizard
-          tracker={tracker}
-          smoothing={settings.eyeSmoothing}
-          turnSpeed={settings.eyeSensitivity}
-          gameFov={settings.gameFov}
-          headMode={settings.headMode}
-          onSetting={set}
-          previous={calibration}
-          onCancel={() => setCalTask(null)}
-          open={calOpen}
-          onOpen={onCalSection}
-          onDone={(model) => {
-            const next = { ...calibrations, [settings.camera]: model };
-            setCalibrations(next);
-            localStorage.setItem(CALIBRATION_KEY, JSON.stringify(next));
-            if (settings.eyeMode === 'off') set({ eyeMode: 'steer' });
-          }}
-        />
-      )}
-      {headWizard && (
-        <HeadWizard
-          tracker={tracker}
-          parallax={settings.headParallax}
-          smoothing={settings.headSmoothing}
-          windowDistance={settings.headWindow}
-          gameFov={settings.gameFov}
-          mode={settings.headMode}
-          onSetting={set}
-          previous={headCalHome}
-          onCancel={() => setCalTask(null)}
-          open={calOpen}
-          onOpen={onCalSection}
-          onSave={(cal) => {
-            saveHeadCalibration(settings.camera, cal);
-            setHeadCal(cal);
-          }}
-          onDone={(cal) => {
-            saveHeadCalibration(settings.camera, cal);
-            setHeadCal(cal);
-            if (settings.headMode === 'off') set({ headMode: 'move' });
-          }}
-        />
-      )}
-      {!anyWizard && trackerStatus === 'error' && trackerOn && <p className="toast">{eyeOn ? 'Head Turning' : 'Head Tracking'}: {tracker.error}</p>}
+      {cameraPanel && <CameraPanel key={settings.camera} tracker={tracker} settings={settings} onSetting={set} onClose={() => setCameraPanel(false)} />}
+      {!cameraPanel && trackerStatus === 'error' && trackerOn && <p className="toast">Camera: {tracker.error}</p>}
       {cameraProblem && open && <p className="toast">Camera: {cameraProblem}</p>}
       {xrProblem && open && <p className="toast">XR: {xrProblem}</p>}
     </div>

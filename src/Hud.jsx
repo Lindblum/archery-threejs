@@ -327,6 +327,7 @@ function MenuList({ items, onSelect }) {
           <Icon name={item.icon} />
           <Label text={item.label} />
           {(item.group || item.dropdown) && <Icon name={open ? 'dropdownOpen' : 'dropdown'} />}
+          {item.more && <Icon name="more" />}
         </button>
         {item.group?.open && (
           <div className="menu-group">

@@ -1,34 +1,27 @@
-// The webcam eye tracker behind Controls → Head Turning: MediaPipe's face landmarker (478 points, the
-// irises among them) run on each camera frame, boiled down to a few numbers that move with the
-// gaze (features), which the calibration (calibration.js) maps onto the screen.
-//
-// Features: where each iris sits between its eye's corners (across, 0..1) and above or below the
-// line between them (as a share of the eye's width), both eyes averaged; then the head's pose, from
-// MediaPipe's facial transformation matrix: its rotation (9 numbers, the matrix's 3 × 3, column by
-// column) and its place (3, in cm from the camera, which looks along -z, y up). calibration.js
-// turns the eyes into a direction within the head, the head's pose into a ray, and the ray into a
-// point on the screen.
-import { depthScale, loadDisplay } from './display.js';
+// The webcam's face tracker behind Head Tracking and Head Turning: MediaPipe's face landmarker (478
+// points) run on each camera frame, boiled down to the head's pose, from MediaPipe's facial
+// transformation matrix (its place in cm from the camera, which looks along -z, y up; its rotation),
+// and what's drawn of the face.
+import { depthScale, loadFov } from './position.js';
 
 const MODEL = `${import.meta.env.BASE_URL}models/face_landmarker.task`;
 // (the WebAssembly, served from the package: see vite.config.js)
 const WASM = new URL('mediapipe', document.baseURI).href;
 
-// Face mesh indices: each eye's corners, its lids' middles, its iris's centre
+// Face mesh indices: each eye's corners, its lids' middles
 const EYES = [
-  { corners: [33, 133], lids: [159, 145], iris: 468 }, // the person's right (the picture's left)
-  { corners: [362, 263], lids: [386, 374], iris: 473 },
+  { corners: [33, 133], lids: [159, 145] }, // the person's right (the picture's left)
+  { corners: [362, 263], lids: [386, 374] },
 ];
 // the mouth: its corners, and the lips' inner middles (top, bottom)
 const MOUTH = { corners: [61, 291], lips: [13, 14] };
 const NOSE_TIP = 1;
 const MP_FOV = 63; // the camera MediaPipe fits its pose to (degrees, up and down)
-const BLINK = 0.14; // lids closer than this share of the eye's width: a blink (no sample)
 
 let landmarkerPromise = null;
 function getLandmarker() {
   landmarkerPromise ??= (async () => {
-    // (loaded only when Head Turning is first used: most rounds never need it)
+    // (loaded only when the camera is first used: most rounds never need it)
     const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
     const files = await FilesetResolver.forVisionTasks(WASM);
     const options = (delegate) => ({
@@ -74,11 +67,13 @@ export function cameraError(e) {
 
 /**
  * One camera, watched. `start(deviceId)` opens it and runs the landmarker on every frame; `latest`
- * is the last frame's { time, face, blink, features, points (the eye points, for drawing), outline (the face's ellipse) }.
+ * is the last frame's { time, face (seen or not), place ([x, y, z] cm), rotation (9 numbers, the matrix's 3 × 3 column
+ * by column: the head's x, y and z axes), outline (the face's ellipse), points (the eyes', shares of the
+ * picture), parts (the eyes, nose and mouth in the head's own axes, cm) }.
  */
 export class EyeTracker {
   constructor() {
-    this.fov = loadDisplay().fov; // (the camera's diagonal field of view: setFov)
+    this.fov = loadFov(); // (the camera's diagonal field of view)
     this.video = document.createElement('video');
     this.video.muted = true;
     this.video.playsInline = true;
@@ -157,9 +152,7 @@ export class EyeTracker {
       try {
         const now = performance.now();
         const result = this.landmarker.detectForVideo(v, now);
-        const latest = this.read(result, v.videoWidth, v.videoHeight);
-        latest.picture = v.videoWidth / v.videoHeight; // (the picture's aspect)
-        this.latest = latest;
+        this.latest = this.read(result, v.videoWidth, v.videoHeight);
         this.listeners.forEach((l) => l('frame'));
       } catch {
         // (a frame the landmarker couldn't take: the next one will do)
@@ -174,30 +167,7 @@ export class EyeTracker {
     const marks = result.faceLandmarks?.[0];
     if (!marks) return { time, face: false };
     const P = (i) => ({ x: marks[i].x * w, y: marks[i].y * h });
-    let ex = 0;
-    let ey = 0;
-    let open = 0;
-    const points = [];
-    for (const eye of EYES) {
-      let [a, b] = eye.corners.map(P);
-      if (a.x > b.x) [a, b] = [b, a]; // (left to right in the picture)
-      const ux = b.x - a.x;
-      const uy = b.y - a.y;
-      const w2 = ux * ux + uy * uy;
-      const len = Math.sqrt(w2);
-      const iris = P(eye.iris);
-      const [top, bottom] = eye.lids.map(P);
-      ex += ((iris.x - a.x) * ux + (iris.y - a.y) * uy) / w2;
-      // (below the corners' line: positive; across the eye's width)
-      const mx = (a.x + b.x) / 2;
-      const my = (a.y + b.y) / 2;
-      ey += ((iris.x - mx) * -uy + (iris.y - my) * ux) / w2;
-      open += Math.hypot(top.x - bottom.x, top.y - bottom.y) / len;
-      points.push(a, b, iris, top, bottom);
-    }
-    ex /= 2;
-    ey /= 2;
-    open /= 2;
+    const points = EYES.flatMap((e) => [...e.corners, ...e.lids]).map((i) => ({ x: marks[i].x, y: marks[i].y }));
     const m = result.facialTransformationMatrixes?.[0]?.data;
     if (!m) return { time, face: false };
     const rotation = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
@@ -217,20 +187,11 @@ export class EyeTracker {
       angle: Math.atan2(chin.y - top.y, chin.x - top.x) - Math.PI / 2,
       aspect: h / w,
     };
-    // the mouth: how open (the lips' gap, a share of its width) and how wide (its width against the
-    // eyes' outer corners', so a smile widens it), for the calibration views' simple mouth
-    const [ml, mr] = MOUTH.corners.map(P);
-    const [lt, lb] = MOUTH.lips.map(P);
-    const mw = Math.hypot(mr.x - ml.x, mr.y - ml.y) || 1;
-    const eyesW = Math.hypot(P(263).x - P(33).x, P(263).y - P(33).y) || 1;
-    const mouth = { open: Math.hypot(lb.x - lt.x, lb.y - lt.y) / mw, wide: mw / eyesW };
-    // the pose as MediaPipe fit it (its own camera: 63° up and down, the picture's aspect), to draw the
-    // head on the picture so the face model lands on the face; and the face's parts in the head's own
-    // axes (cm), from the landmarks (each along its pixel's ray, at the head's depth plus its own)
+    // the face's parts in the head's own axes (cm), from the landmarks: each along its pixel's ray, by
+    // the camera MediaPipe fits its pose to, at the head's depth plus its own
     const tanY = Math.tan((MP_FOV / 2) * (Math.PI / 180));
     const tanX = (tanY * w) / h;
     const t = [m[12], m[13], m[14]];
-    const pose = { rotation, t, tanX, tanY };
     const across = 2 * tanX * -t[2]; // (the picture's width, cm, at the head's depth: the landmarks' z is in its units)
     const local = (i) => {
       const zc = t[2] - marks[i].z * across;
@@ -242,22 +203,7 @@ export class EyeTracker {
       eyes: EYES.map((e) => ({ corners: e.corners.map(local), lids: e.lids.map(local) })),
       nose: local(NOSE_TIP),
       mouth: { corners: MOUTH.corners.map(local), lips: MOUTH.lips.map(local) },
-      // (the face's top, chin and sides, to size the head by)
-      forehead: local(10),
-      chin: local(152),
-      cheeks: [local(234), local(454)],
     };
-    return {
-      time,
-      face: true,
-      outline,
-      mouth,
-      pose,
-      parts,
-      blink: open < BLINK,
-      open,
-      features: [ex, ey, ...rotation, ...place],
-      points: points.map((p) => ({ x: p.x / w, y: p.y / h })),
-    };
+    return { time, face: true, place, rotation, outline, points, parts };
   }
 }

@@ -18,5 +18,5 @@ export const aboutRows = (title) => [
   ['Source', SOURCE, 0],
   // (game/skies.js: space.jpg is the projects' shared skybox, credited as in earth-threejs)
   ['Assets', 'Space sky: ESO/S. Brunier (CC BY 4.0), recoloured. Other skies: freestylized.com. Face model: MediaPipe (Google)', 0],
-  ['Privacy', 'The camera, if you turn it on, is read on this device and never sent. Settings, calibrations and scores are kept in this browser', 0],
+  ['Privacy', 'The camera, if you turn it on, is read on this device and never sent. Settings and scores are kept in this browser', 0],
 ];

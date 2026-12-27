@@ -18,7 +18,7 @@
 // points, but none are kept. A course's round: a countdown, then the course's seconds to hit every
 // target. Each target scores once, for its first arrow (the ring, more for a longer shot); every
 // target hit before the end adds a bonus for the seconds left. Then 'done', with the result.
-// Paused while Options or the eye calibration is open.
+// Paused while Options or Camera Tracking is open.
 //
 // XR (View Mode → XR: HMD Stereo): xr.js takes over the camera, the bow and the walking; the
 // round, the arrows and the world are the same. Accessibility → Handedness puts the bow in the
@@ -37,8 +37,7 @@ import { BODY as EDGE, CLEAR_BONUS_PER_SECOND, COUNTDOWN_SECONDS, FACE_HEIGHT, P
 import { perfFrameEnd, perfFrameStart, setPerf } from '../perf.js';
 import { playBeep, playEnd, playHit, playLoose, playScore, playWarn, startCreak } from '../sound.js';
 import { XRPlay } from './xr.js';
-import { HeadWindow, windowProjection, windowTangents } from '../eye/head.js';
-import { cameraTurn } from '../eye/display.js';
+import { HeadTracker } from '../eye/head.js';
 import { drawHeadGuide } from '../eye/headGuide.js';
 
 const EYE_HEIGHT = 1.62;
@@ -127,16 +126,15 @@ export class Game {
     this.input = new Input(this.canvas);
     this.settings = {
       view: 'normal', stereoDepth: 1, stereoConvergence: 10, background: 'skybox', skybox: 'space', solidColor: '#242424', vsync: true, aimSensitivity: 1, invertY: false,
-      gyroMode: 'off', gyroSensitivity: 1, eyeSensitivity: 1, eyeMode: 'off', sightPins: true, vibration: 1, gamepad: 'auto',
-      handedness: 'right', turning: 'smooth', movement: 'smooth', arrowPath: false, xrResolution: 1, headMode: 'off', headParallax: 1, headSmoothing: 0.25, headWindow: 5, headDisplay: null,
+      gyroMode: 'off', gyroSensitivity: 1, eyeSensitivity: 1, eyeSmoothing: 0.5, headTurning: false, trackAiming: false, sightPins: true, vibration: 1, gamepad: 'auto',
+      handedness: 'right', turning: 'smooth', movement: 'smooth', arrowPath: false, xrResolution: 1, headTracking: false, headParallax: 1, headSmoothing: 0.25,
     };
     this.minPull = MIN_PULL;
     this.xr = new XRPlay(this); // (the camera goes on its rig, at the world's origin outside XR)
-    this.eyeSource = null;
     this.headSource = null; // () => the face tracker's latest frame (Head Tracking)
-    this.head = new HeadWindow();
-    this.headView = null; // this frame's { x, y, z, d } (cm, eye/head.js) and base (the home eye's place), or null
-    this.headEyes = [0, 1].map(() => new THREE.PerspectiveCamera());
+    this.head = new HeadTracker();
+    this.headShare = 1; // (how much of the head's offset the camera takes: Only Track While Aiming)
+    this.headOff = false; // the camera's moved off the home eye by Head Tracking this frame
     this.pausedBy = new Set();
     this.listeners = new Set();
 
@@ -146,7 +144,6 @@ export class Game {
     this.sway = { t: 0, yaw: 0, pitch: 0 };
     this.aim = new THREE.Vector2(0, 0); // where the arrow goes, in the view (normalised device coordinates)
     this.gaze = null; // where the eyes look, in the same, or null
-    this.eyeCenter = new THREE.Vector2(); // (the gaze taken as the middle: set by recentring)
     this.popups = [];
     this.round = this.freshRound('practice');
     this.creak = null;
@@ -270,8 +267,7 @@ export class Game {
     if (settings.view && settings.view !== before.view) this.resize();
     if (s.handedness !== before.handedness) this.applyHandedness();
     this.input.padId = this.settings.gamepad;
-    this.head.setSmoothing(s.headSmoothing);
-    if (settings.headDisplay !== undefined) this.head.turn = cameraTurn(s.headDisplay);
+    this.head.setSmoothing(s.headSmoothing, s.eyeSmoothing);
   }
 
   /**
@@ -300,13 +296,7 @@ export class Game {
     this.xr.setPanels(panels);
   }
 
-  /** `fn()` → the gaze, { x, y } (shares of the view) or null. */
-  setEyeSource(fn) {
-    this.eyeSource = fn;
-    this.eyeCenter.set(0, 0); // (a new calibration: its own middle)
-  }
-
-  /** `fn()` → the face tracker's latest frame (tracker.js), for Head Tracking. */
+  /** `fn()` → the face tracker's latest frame (tracker.js), for Head Tracking and Head Turning. */
   setHeadSource(fn) {
     this.headSource = fn;
   }
@@ -319,9 +309,9 @@ export class Game {
     this.trackGuide = fn;
   }
 
-  /** The camera's Head Tracking calibration (eye/head.js), or null. */
-  setHeadCalibration(cal) {
-    this.head.setCalibration(cal);
+  /** The camera's home ({ place, forward }: eye/position.js), or null. */
+  setHome(home) {
+    this.head.setHome(home);
   }
 
   /** Paused while any reason is set ('menu', 'wizard', …). */
@@ -455,12 +445,21 @@ export class Game {
     const intent = this.input.read(dt, { sensitivity: this.settings.aimSensitivity, invertY: this.settings.invertY, drawn: this.bowState.raise > 0.5, zoom });
     const gyro = takeGyro(); // (always taken, so turns made while paused don't pile up)
     if (intent.pad) readPadPose(intent.pad, dt);
-    this.updateGaze(intent.recenter && active && !xr);
     if (intent.recenter && active && !xr) this.recenter();
-    const headOn = this.settings.headMode !== 'off' && !xr;
-    if (!headOn && this.head.home) this.head.reset();
-    if (headOn && intent.recenter && active) this.head.recenter();
-    const head = headOn ? this.head.update(this.headSource?.(), performance.now() / 1000, dt, this.bowState.raise > 0.5) : null;
+    // Head Tracking and Head Turning (eye/head.js)
+    const headOn = this.settings.headTracking && !xr;
+    const turnOn = this.settings.headTurning && !xr;
+    if (headOn || turnOn) {
+      if (intent.recenter && active) this.head.recenter();
+      this.head.read(this.headSource?.());
+    } else if (this.head.home) this.head.reset();
+    // (Only Track While Aiming: neither with the bow lowered, the camera easing to and from the head)
+    const aiming = this.bowState.raise > 0.5;
+    const tracked = aiming || !this.settings.trackAiming;
+    this.headShare += ((tracked ? 1 : 0) - this.headShare) * (1 - Math.exp(-dt / 0.15));
+    this.gaze = turnOn && tracked ? this.head.turn(performance.now()) : null;
+    const head = headOn ? this.head.offset(dt, aiming) : null;
+    if (head) for (const k of ['x', 'y', 'z']) head[k] *= this.headShare;
 
     if (active) {
       // the clock
@@ -623,59 +622,17 @@ export class Game {
   }
 
   /**
-   * Where the eyes look now (Head Turning on), in the view's device coordinates, less `eyeCenter`.
-   * `recenter`: where they look now becomes the middle (the view stops turning toward it).
-   */
-  updateGaze(recenter = false) {
-    const mode = this.settings.eyeMode;
-    const g = mode !== 'off' ? this.eyeSource?.() : null;
-    const raw = g ? new THREE.Vector2(clamp(g.x, 0, 1) * 2 - 1, 1 - clamp(g.y, 0, 1) * 2) : null;
-    if (raw && recenter) this.eyeCenter.copy(raw);
-    this.gaze = raw && raw.sub(this.eyeCenter).clampScalar(-1, 1);
-    this.aim.set(0, 0); // (the bow's aim: the eyes only turn the view, see look)
-  }
-
-  /**
-   * Head Tracking: the camera moved by the head's offset from home (`head`, cm, eye/head.js; ×
-   * Motion Multiplier, 1: real size); in Window, its frustum made a window's too, the screen's edges
-   * fixed. The bow (the holder) stays at the home eye, raised or drawn, so moving the head shows it
-   * from another angle; the arrow leaves from where the bow is seen. With no head, the camera's own
-   * frustum back.
+   * Head Tracking: the camera moved by the head's offset from home (`head`, cm, eye/head.js, or null; ×
+   * Motion Multiplier, 1: real size). The bow (the holder) stays at the home eye, raised or drawn, so
+   * moving the head shows it from another angle; the arrow leaves from where the bow is seen.
    */
   applyHead(head) {
+    this.headOff = Boolean(head);
+    if (!head) return;
     const cam = this.camera;
-    if (!head) {
-      if (this.headView) cam.updateProjectionMatrix();
-      this.headView = null;
-      return;
-    }
-    const base = cam.position.clone();
-    const k = 0.01 * (this.settings.headParallax ?? 1);
-    cam.position.add(new THREE.Vector3(head.x, head.y, head.z).multiplyScalar(k).applyQuaternion(cam.quaternion));
+    this.holder.position.copy(cam.position);
+    cam.position.add(new THREE.Vector3(head.x, head.y, head.z).multiplyScalar(0.01 * this.settings.headParallax).applyQuaternion(cam.quaternion));
     cam.updateMatrixWorld();
-    this.holder.position.copy(base);
-    const window = this.settings.headMode === 'window';
-    // Window: the view your display fills from home (its real size, Calibrate Head Turning's or Head
-    // Tracking's), narrowed with the game's zoom as the bow's drawn; Move, the game's own
-    let tanY = Math.tan((cam.fov * DEG) / 2) / cam.zoom;
-    // (head.d: home to the camera; the display sits Camera Depth behind it)
-    const toDisplay = head.d + (this.settings.headDisplay?.cameraZ ?? 0);
-    // (Window: through the browser's part of the display where it sits, its middle off home's straight
-    // ahead by cx, cy; the draw's zoom narrows it about its middle)
-    let cx = 0;
-    let cy = 0;
-    if (window && this.settings.headDisplay) {
-      const zoom = tanY / Math.tan((this.baseFov() * DEG) / 2);
-      const t = windowTangents(this.settings.headDisplay, toDisplay, cam.aspect, head.home);
-      tanY = t.tanY * zoom;
-      cx = t.cx * zoom;
-      cy = t.cy * zoom;
-    }
-    // (the window's plane: Window Depth's metres into the world, in the head's cm; 0, the screen's own place, a real window)
-    const d = this.settings.headWindow > 0 ? this.settings.headWindow / k : toDisplay;
-    if (window) windowProjection(cam, tanY * cam.aspect, tanY, d, head.x, head.y, head.z, cx, cy);
-    else if (this.headView?.window) cam.updateProjectionMatrix();
-    this.headView = { ...head, d, base, k, tanY, cx, cy, window };
   }
 
   /** The game camera's field of view (degrees, top to bottom) with the bow lowered: Display → Field of View. */
@@ -683,7 +640,7 @@ export class Game {
     return this.settings.gameFov || FOV;
   }
 
-  /** R3 or the right button (not drawing): Gyro Turning's view levelled (its tilt drifts); Head Turning's middle set by updateGaze. */
+  /** R3 or the right button (not drawing): Gyro Turning's view levelled (its tilt drifts); the head's home is the head tracker's. */
   recenter() {
     if (this.settings.gyroMode !== 'off') this.player.pitch = 0;
   }
@@ -698,19 +655,18 @@ export class Game {
       p.yaw += gyro.yaw * this.settings.gyroSensitivity * DEG;
       p.pitch += gyro.pitch * this.settings.gyroSensitivity * DEG;
     }
-    // Head Turning → Steer: as a gyro would, the view turns toward where you look, at a rate in step
+    // Head Turning: as a gyro would, the view turns toward where you look, at a rate in step
     // with how far off the middle that is. Keep looking at a target and it comes to the middle,
     // slowing as it nears (the gaze nears the middle with it). Past a small still patch, so the
-    // reticle can be held; quicker with the bow up, and with Turn Multiplier. While Drawn: only then.
-    const em = this.settings.eyeMode;
-    if ((em === 'steer' || (em === 'drawn' && drawn)) && this.gaze) {
+    // reticle can be held; quicker with the bow up, and with Turn Multiplier.
+    if (this.gaze) {
       const DEAD = 0.06; // (a share of the half-view)
       const sens = this.settings.eyeSensitivity ?? 1;
       const SETTLE_S = (drawn ? 0.45 : 0.7) / sens; // the time to close most (63%) of the gap
       const MAX_RATE = 120 * DEG * sens; // per second
       const tanY = Math.tan((this.camera.fov * DEG) / 2);
       const tanX = tanY * this.camera.aspect;
-      const mag = this.gaze.length();
+      const mag = Math.hypot(this.gaze.x, this.gaze.y);
       if (mag > DEAD) {
         const k = (mag - DEAD) / mag; // (the still patch taken off, smoothly)
         const offYaw = Math.atan(this.gaze.x * k * tanX);
@@ -909,7 +865,7 @@ export class Game {
    */
   shotLine() {
     // (with Head Tracking, applyHead placed it, at the home eye)
-    if (!this.headView) this.holder.position.copy(this.camera.position);
+    if (!this.headOff) this.holder.position.copy(this.camera.position);
     this.holder.quaternion.copy(this.camera.quaternion);
     this.holder.updateMatrixWorld(true);
     const from = this.bow.restWorld(new THREE.Vector3());
@@ -1011,7 +967,7 @@ export class Game {
       xs: r.xs,
       longest: r.longest,
       timeLeft: r.time,
-      aim: this.xr.presenting ? 'XR' : [this.settings.gyroMode !== 'off' ? 'Gyro' : null, this.settings.eyeMode !== 'off' ? 'Eye' : null].filter(Boolean).join(', '),
+      aim: this.xr.presenting ? 'XR' : [this.settings.gyroMode !== 'off' ? 'Gyro' : null, this.settings.headTurning ? 'Eye' : null].filter(Boolean).join(', '),
     };
     this.letDown();
     this.input.unlock();
@@ -1027,23 +983,6 @@ export class Game {
     const view = this.settings.view;
     if (view !== 'sbs' && view !== 'sbsFull') return [{ x: 0, width: w, camera: this.camera, squeeze: 1, ndcX: 1 }]; // (Normal; an XR view drawn by the headset)
     const full = view === 'sbsFull';
-    const hv = this.headView;
-    if (hv?.window) {
-      // Head Tracking: each eye its own window onto the world, half 3D Depth's separation either side
-      // of the head (the screen is where the eyes converge, as a real window's frame)
-      const aspect = this.camera.aspect * (full ? 0.5 : 1);
-      const sep = 3.2 * this.settings.stereoDepth; // cm
-      return this.headEyes.map((camera, i) => {
-        const x = hv.x + (i ? sep : -sep);
-        camera.near = this.camera.near;
-        camera.far = this.camera.far;
-        camera.position.copy(hv.base).add(new THREE.Vector3(x, hv.y, hv.z).multiplyScalar(hv.k).applyQuaternion(this.camera.quaternion));
-        camera.quaternion.copy(this.camera.quaternion);
-        camera.updateMatrixWorld();
-        windowProjection(camera, hv.tanY * aspect, hv.tanY, hv.d, x, hv.y, hv.z, hv.cx, hv.cy);
-        return { x: (i * w) / 2, width: w / 2, camera, squeeze: full ? 1 : 0.5, ndcX: full ? 2 : 1 };
-      });
-    }
     this.stereo.aspect = full ? 0.5 : 1;
     this.stereo.eyeSep = 0.064 * this.settings.stereoDepth;
     this.camera.focus = this.settings.stereoConvergence;
@@ -1090,7 +1029,7 @@ export class Game {
       aimPoint = from.clone().addScaledVector(dir, hit ? 400 * hit.t : this.settings.stereoConvergence);
     }
     // Head Tracking: the aim's a line from the home eye (the bow's), seen from the head: off the middle
-    if (!aimPoint && this.headView) aimPoint = new THREE.Vector3(0, 0, -50).applyQuaternion(this.camera.quaternion).add(this.holder.position);
+    if (!aimPoint && this.headOff) aimPoint = new THREE.Vector3(0, 0, -50).applyQuaternion(this.camera.quaternion).add(this.holder.position);
     const eyeInverse = new THREE.Matrix4();
     const guide = this.trackGuide?.() ?? null;
     for (const v of views) {

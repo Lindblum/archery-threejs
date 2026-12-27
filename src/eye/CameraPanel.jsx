@@ -1,162 +1,271 @@
-// The Camera Tracking Calibration panel's shared parts. One panel holds every camera feature's
-// calibration: the camera's picture and a 3D map at the top, then sections that open one at a time:
-// Camera Settings (the display, the camera's place and turn, the fields of view, Set Home Position:
-// the same for every feature), then Head Tracking and Head Turning, each with its own
-// settings and its calibration. Opening Head Tracking or Head Turning shows its own map and steps
-// (HeadWizard.jsx, EyeWizard.jsx draw the panel, each with these parts); the map's view is kept
-// between them.
+// Controls → Camera Tracking: one panel, centred over the game, for the camera's features. The camera's
+// picture with the head drawn over it (green where the camera follows it well, amber near the picture's
+// edge, red out of range), then Set Home Position and Camera FoV, and Head Tracking and Head Turning,
+// each with its settings. What it shows is steadied as the game steadies it (head.js).
+// Keys: Esc (or the pad's B) closes it; R3, or a right click on the picture, sets home.
 
-import { useState } from 'react';
-import { defaultMapView } from './awarenessMap.js';
-import { ResizeHandle } from '../Hud.jsx';
-import {
-  CAMERA_FOV,
-  CAMERA_PAN,
-  CAMERA_TILT,
-  CAMERA_X,
-  CAMERA_Y,
-  CAMERA_Z,
-  DISPLAY_HEIGHT,
-  DISPLAY_WIDTH,
-  cameraPanLabel,
-  cameraTiltLabel,
-  fitAspect,
-} from './display.js';
-import { NumberField, SliderField } from './EyeWizard.jsx';
-import { GAME_FOV } from '../menu.js';
-import { playTick } from '../sound.js';
+import { useEffect, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
-
-export const PANEL_TITLE = 'Camera Tracking Calibration';
-
-/** The map's view, one for the panel: kept as its sections swap the map. */
-export const sharedMapView = { current: defaultMapView() };
+import { ResizeHandle } from '../Hud.jsx';
+import { EYE_SENSITIVITY, EYE_SMOOTHING, HEAD_PARALLAX, HEAD_SMOOTHING, splitLabel } from '../menu.js';
+import { playTick } from '../sound.js';
+import { HeadTracker, offsetText } from './head.js';
+import { drawHeadPicture, headOutline } from './headPicture.js';
+import { CAMERA_FOV, headCheck, homePlace, loadHome, movesText, saveFov, saveHome } from './position.js';
 
 const SIZE_KEY = 'archery.calPanel';
+const PICTURE_KEY = 'archery.eyePane.camera';
+const LOST_MS = 300; // (a frame or two without a face isn't out of sight)
 
-/**
- * The panel itself, a threejs-ui menu panel centred over the game: its corner toggle (closes it, as
- * Back), its title, the body scrolling beneath, and the resize corner (bottom right; centred, it grows
- * both ways), its size kept.
- */
-export function CalPanel({ onClose, children }) {
-  const [size, setSize] = useState(() => {
-    try {
-      const s = JSON.parse(localStorage.getItem(SIZE_KEY));
-      return s?.width > 0 && s?.height > 0 ? s : null;
-    } catch {
-      return null;
-    }
-  });
-  const resize = (s) => {
-    setSize(s);
-    if (s) localStorage.setItem(SIZE_KEY, JSON.stringify(s));
-    else localStorage.removeItem(SIZE_KEY);
-  };
+const kept = (key) => {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+};
+const keep = (key, value) => (value ? localStorage.setItem(key, JSON.stringify(value)) : localStorage.removeItem(key));
+const percent = (v) => `${Math.round(v * 100)}%`;
+
+/** "Name: Value", as the menu's fields read. */
+function FieldLabel({ text }) {
+  const { name, value } = splitLabel(text);
   return (
-    <aside className="hud cal-panel" style={size ? { '--hud-width': `${size.width}px`, '--hud-height': `${size.height}px` } : undefined}>
-      <header>
-        <button className="collapse" onClick={onClose} aria-label="Close" title="Close (Esc, or the pad's B)">
-          <Icon name="calibrate" />
-        </button>
-        <h1>{PANEL_TITLE}</h1>
-      </header>
-      <div className="hud-body">{children}</div>
-      <ResizeHandle stretch={2} onResize={resize} />
-    </aside>
+    <span className="label">
+      <span className="name">{value ? `${name}:` : name}</span>
+      {value && <span className="value">{value}</span>}
+    </span>
   );
 }
 
-/** A section's button (as the menu's groups: its icon, name, a chevron), its contents beneath when open. */
-export function Section({ id, open, onOpen, icon, label, value, title, children }) {
-  const isOpen = open === id;
+function ButtonField({ icon, label, ...props }) {
   return (
-    <>
-      <button className="menu-btn cal-section" aria-expanded={isOpen} onClick={() => onOpen(isOpen ? null : id)} title={title}>
-        <Icon name={icon} />
-        <span className="label">
-          <span className="name">{value ? `${label}:` : label}</span>
-          {value && <span className="value">{value}</span>}
-        </span>
-        <Icon name={isOpen ? 'dropdownOpen' : 'dropdown'} />
-      </button>
-      {isOpen && <div className="cal-section-body">{children}</div>}
-    </>
+    <button className="menu-btn" {...props}>
+      <Icon name={icon} />
+      <FieldLabel text={label} />
+    </button>
   );
 }
 
-/**
- * Camera Settings: the display's size, Set Home Position, the camera's place and turn on the display,
- * and the camera's and game's fields of view. `home`: home's distance from the camera (cm; null: none
- * set), shown with Set Home Position.
- */
-export function CameraSettings({ display, setDisplay, canSetHead, onSetHead, home, gameFov, headMode, onSetting }) {
-  const windowed = headMode === 'window';
+function SliderField({ icon, label, spec, value, onChange, title, disabled }) {
   return (
-    <div className="eye-display">
-      <div className="eye-row">
-        <NumberField icon="calWidth" label="Display Width" spec={DISPLAY_WIDTH} value={display.width} onChange={(width) => setDisplay({ ...display, width })} />
-        <NumberField icon="calHeight" label="Display Height" spec={DISPLAY_HEIGHT} value={display.height} onChange={(height) => setDisplay(fitAspect({ ...display, height }, 'height'))} />
-        <button
-          className="menu-btn"
-          disabled={!canSetHead}
-          onClick={onSetHead}
-          title="Set where you sit now as your home position: home for Head Tracking, and a dashed outline of your head on the camera's picture (or R3, or a right click on the picture). The distance is home's, from the camera"
-        >
-          <Icon name="calSeat" />
-          <span className="label">
-            <span className="name">Set Home Position{home != null && ':'}</span>
-            {home != null && <span className="value">{home} cm</span>}
-          </span>
-        </button>
-      </div>
-      <div className="eye-row">
-        <NumberField icon="calWidth" label="Camera Across" spec={CAMERA_X} value={display.cameraX} onChange={(cameraX) => setDisplay({ ...display, cameraX })} title="How far the camera sits right of the display's middle, as you face it (left: negative)" />
-        <NumberField icon="calHeight" label="Camera Elevation" spec={CAMERA_Y} value={display.cameraY} onChange={(cameraY) => setDisplay({ ...display, cameraY })} title="How far the camera sits above the display's top edge (below: negative)" />
-        <NumberField icon="calDepth" label="Camera Depth" spec={CAMERA_Z} value={display.cameraZ} onChange={(cameraZ) => setDisplay({ ...display, cameraZ })} title="How far the camera sits forward of the display's face, toward you (behind it: negative)" />
-      </div>
-      <div className="eye-row">
-        <SliderField
-          icon="calTilt"
-          label={`Camera Tilt: ${cameraTiltLabel(display.tilt)}`}
-          spec={CAMERA_TILT}
-          value={display.tilt}
-          onChange={(tilt) => setDisplay({ ...display, tilt })}
-          title="How far the camera's aimed up (or down) against the display's facing"
-        />
-        <SliderField
-          icon="calPan"
-          label={`Camera Pan: ${cameraPanLabel(display.pan)}`}
-          spec={CAMERA_PAN}
-          value={display.pan}
-          onChange={(pan) => setDisplay({ ...display, pan })}
-          title="How far the camera's turned toward your right (or left) against the display's facing, as you face it"
-        />
-      </div>
-      <div className="eye-row">
-        <SliderField
-          icon="calCamera"
-          label={`Camera FoV: ${display.fov}°`}
-          spec={CAMERA_FOV}
-          value={display.fov}
-          onChange={(fov) => setDisplay({ ...display, fov })}
-          title="Your camera's field of view, corner to corner (diagonal; 78° is usual). Press Set Home Position, then set this until the distance shown there matches your face's real distance from the camera as you pressed it: every feature's sense of depth hangs on it"
-        />
-        <SliderField
-          icon="calEye"
-          label={`Game FoV: ${gameFov}°`}
-          spec={GAME_FOV}
-          value={gameFov}
-          disabled={windowed}
-          onChange={(v) => onSetting({ gameFov: v })}
-          title={
-            windowed
-              ? "Head Tracking's Window takes the game camera's view from your display: its size, the browser's part of it, and your distance"
-              : "The game camera's view, top to bottom (Display → Field of View): wider sees more, smaller. Drawing the bow narrows it"
-          }
-        />
-      </div>
+    <label className={`menu-btn menu-slider${disabled ? ' disabled' : ''}`} title={title}>
+      <Icon name={icon} />
+      <FieldLabel text={label} />
+      <input type="range" min={spec.min} max={spec.max} step={spec.step} value={value} disabled={disabled} onChange={(e) => onChange(Number(e.target.value))} />
+    </label>
+  );
+}
+
+/** The camera's picture, its width set by its bottom-right corner (kept; a double-click there: as it was), its height by its aspect. */
+function Picture({ canvas, onSetHome }) {
+  const box = useRef(null);
+  useEffect(() => {
+    const el = box.current;
+    el.style.width = kept(PICTURE_KEY)?.w ?? '';
+    // (a drag of the corner sets the inline width)
+    const watch = new ResizeObserver(() => el.style.width && keep(PICTURE_KEY, { w: el.style.width }));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  return (
+    <div
+      ref={box}
+      className="cam-picture"
+      onDoubleClick={(e) => {
+        if (e.target !== box.current) return;
+        box.current.style.width = '';
+        keep(PICTURE_KEY, null);
+      }}
+    >
+      <canvas
+        ref={canvas}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onSetHome();
+        }}
+        title="Right click (or R3): set where you sit now as your home position"
+      />
     </div>
   );
 }
 
+/** `tracker`: the camera's (tracker.js); `settings` and `onSetting({ … })`: the app's; `onClose()`. */
+export default function CameraPanel({ tracker, settings, onSetting, onClose }) {
+  const [size, setSize] = useState(() => kept(SIZE_KEY));
+  const [, setStatus] = useState(tracker.status); // (drawn again as the camera starts, or fails)
+  useEffect(() => tracker.subscribe((what) => what === 'status' && setStatus(tracker.status)), [tracker]);
+  const [fov, setFov] = useState(tracker.fov);
+  const [home, setHome] = useState(() => loadHome(settings.camera));
+  const [words, setWords] = useState({ text: null, ok: false });
+  const canvas = useRef(null);
+  const [head] = useState(() => new HeadTracker());
+  head.setSmoothing(settings.headSmoothing, settings.eyeSmoothing);
+  const place = homePlace(home, fov);
+  useEffect(() => head.setHome(home && { ...home, place }), [head, home, fov]);
+
+  const seen = () => tracker.latest?.face && head.place;
+  const setHomeHere = () => {
+    if (!seen()) return;
+    playTick();
+    const { videoWidth, videoHeight } = tracker.video;
+    const next = { place: [...head.place], forward: [...head.facing], outline: tracker.latest.outline, envelope: headOutline(tracker.latest, videoWidth, videoHeight), fov };
+    saveHome(tracker.deviceId, next);
+    setHome(next);
+  };
+  const close = () => {
+    playTick();
+    onClose();
+  };
+  const now = useRef({});
+  now.current = { setHomeHere, close, home, turning: settings.headTurning };
+
+  useEffect(() => {
+    // (its own keys: the game's and the menu's don't hear them)
+    const onKey = (e) => {
+      e.stopPropagation();
+      if (e.code !== 'Escape' && e.code !== 'Backspace') return;
+      e.preventDefault();
+      if (!e.repeat) now.current.close();
+    };
+    window.addEventListener('keydown', onKey, true);
+    let frame = 0;
+    let last = null; // the last frame with a face
+    let was = [true, true]; // (B and R3, held as it opens: not a press)
+    const tick = (t) => {
+      frame = requestAnimationFrame(tick);
+      const pads = [...(navigator.getGamepads?.() ?? [])].filter((p) => p?.connected);
+      const down = [1, 11].map((i) => pads.some((p) => p.buttons[i]?.pressed));
+      const pressed = down.map((d, i) => d && !was[i]);
+      was = down;
+      if (pressed[0]) return now.current.close();
+      if (pressed[1]) now.current.setHomeHere();
+      let { latest } = tracker;
+      if (latest?.face) last = latest;
+      else if (last && t - last.time < LOST_MS) latest = last;
+      head.read(latest);
+      const check = headCheck(latest);
+      const text = !check ? null : movesText(check) ?? (now.current.home ? `Head: ${offsetText(head.away())}` : 'Face found: press Set Home Position as you look at the screen');
+      const ok = Boolean(check && !check.outside && !check.edge);
+      setWords((w) => (w.text === text && w.ok === ok ? w : { text, ok }));
+      const { video } = tracker;
+      const c = canvas.current;
+      if (!c) return;
+      if (video.videoWidth) c.parentElement.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+      drawHeadPicture(c, video, latest, last, now.current.home, now.current.turning ? head.turn(t) : null);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      cancelAnimationFrame(frame);
+    };
+  }, [tracker, head]);
+
+  const { headTracking, headParallax, headSmoothing, headTurning, eyeSensitivity, eyeSmoothing } = settings;
+  const press = (change) => () => {
+    playTick();
+    onSetting(change);
+  };
+  // (a click outside the panel closes it: pressed and let go there, not a drag out of the panel)
+  const pressedOutside = useRef(false);
+  return (
+    <div
+      className="cam-layer"
+      onPointerDown={(e) => {
+        pressedOutside.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => e.target === e.currentTarget && pressedOutside.current && close()}
+    >
+      <aside className="hud cam-panel" style={size ? { '--hud-width': `${size.width}px`, '--hud-height': `${size.height}px` } : undefined}>
+        <header>
+          <button className="collapse" onClick={close} aria-label="Close" title="Close (Esc, the pad's B, or a click outside)">
+            <Icon name="calibrate" />
+          </button>
+          <h1>Camera Tracking</h1>
+        </header>
+        <div className="hud-body">
+          <Picture canvas={canvas} onSetHome={setHomeHere} />
+          <p className={`cam-words${words.text ? (words.ok ? ' ok' : ' move') : ''}`}>
+            {tracker.status === 'error' ? tracker.error : tracker.status !== 'on' ? 'Starting the camera…' : words.text ?? 'Looking for your face…'}
+          </p>
+          <div className="cam-fields">
+            <ButtonField
+              icon="calSeat"
+              label={place ? `Set Home Position: ${Math.round(-place[2])} cm` : 'Set Home Position'}
+              disabled={!words.text}
+              onClick={setHomeHere}
+              title="Sit as you'll play, look at the middle of the screen, and press: where you are and the way you face become home, for Head Tracking and Head Turning (or R3, or a right click on the picture). The distance is home's, from the camera"
+            />
+            <SliderField
+              icon="calCamera"
+              label={`Camera FoV: ${fov}°`}
+              spec={CAMERA_FOV}
+              value={fov}
+              onChange={(v) => {
+                setFov(v);
+                saveFov(v);
+                tracker.fov = v; // (the head's distance by it)
+              }}
+              title="Your camera's field of view, corner to corner (diagonal; 78° is usual). Press Set Home Position, then set this until the distance shown there matches your face's real distance from the camera as you pressed it"
+            />
+            <ButtonField
+              icon={headTracking ? 'headOn' : 'headOff'}
+              label={`Head Tracking: ${headTracking ? 'On' : 'Off'}`}
+              onClick={press({ headTracking: !headTracking })}
+              title="The in-game camera goes where your head goes: lean to look round things"
+            />
+            <SliderField
+              icon="calParallax"
+              label={`Motion Multiplier: ${percent(headParallax)}`}
+              spec={HEAD_PARALLAX}
+              value={headParallax}
+              disabled={!headTracking}
+              onChange={(v) => onSetting({ headParallax: v })}
+              title="Head Tracking: how far the in-game camera moves for a move of your head (100%: as far)"
+            />
+            <SliderField
+              icon="calSmooth"
+              label={`Tracking Smoothing: ${percent(headSmoothing)}`}
+              spec={HEAD_SMOOTHING}
+              value={headSmoothing}
+              disabled={!headTracking}
+              onChange={(v) => onSetting({ headSmoothing: v })}
+              title="Head Tracking: more, less jitter but slower to follow your head; less, quicker but shakier"
+            />
+            <ButtonField
+              icon={headTurning ? 'eyeOn' : 'eyeOff'}
+              label={`Head Turning: ${headTurning ? 'On' : 'Off'}`}
+              onClick={press({ headTurning: !headTurning })}
+              title="The view turns the way you turn your face from home. The blue ring shows how far"
+            />
+            <SliderField
+              icon="calSpeed"
+              label={`Turn Multiplier: ${percent(eyeSensitivity)}`}
+              spec={EYE_SENSITIVITY}
+              value={eyeSensitivity}
+              disabled={!headTurning}
+              onChange={(v) => onSetting({ eyeSensitivity: v })}
+              title="Head Turning: how fast the view turns (more: quicker)"
+            />
+            <SliderField
+              icon="calSmooth"
+              label={`Path Smoothing: ${percent(eyeSmoothing)}`}
+              spec={EYE_SMOOTHING}
+              value={eyeSmoothing}
+              disabled={!headTurning}
+              onChange={(v) => onSetting({ eyeSmoothing: v })}
+              title="Head Turning: how steadily the blue ring follows your face (more, steadier but slower to catch up; less, quicker but jittery)"
+            />
+          </div>
+        </div>
+        <ResizeHandle
+          stretch={2}
+          onResize={(s) => {
+            setSize(s);
+            keep(SIZE_KEY, s);
+          }}
+        />
+      </aside>
+    </div>
+  );
+}

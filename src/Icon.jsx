@@ -14,25 +14,12 @@ import face from 'lineicons/assets/svgs/regular/user-4.svg?raw';
 import camera from 'lineicons/assets/svgs/regular/camera-1.svg?raw';
 import trophy from 'lineicons/assets/svgs/regular/trophy-1.svg?raw';
 import play from 'lineicons/assets/svgs/regular/play.svg?raw';
-// (the calibration screens' controls)
-import calWidthSvg from 'lineicons/assets/svgs/regular/arrow-both-direction-horizontal-1.svg?raw';
-import calHeightSvg from 'lineicons/assets/svgs/regular/arrow-both-direction-vertical-1.svg?raw';
+// (the Camera Tracking panel's fields)
 import calSeatSvg from 'lineicons/assets/svgs/regular/target-user.svg?raw';
-import calDepthSvg from 'lineicons/assets/svgs/regular/arrow-angular-top-right.svg?raw';
-import calTiltSvg from 'lineicons/assets/svgs/regular/angle-double-up.svg?raw';
-import calPanSvg from 'lineicons/assets/svgs/regular/angle-double-right.svg?raw';
 import calCameraSvg from 'lineicons/assets/svgs/regular/camera-1.svg?raw';
-import calEyeSvg from 'lineicons/assets/svgs/regular/eye.svg?raw';
 import calSpeedSvg from 'lineicons/assets/svgs/regular/gauge-1.svg?raw';
 import calSmoothSvg from 'lineicons/assets/svgs/regular/water-drop-1.svg?raw';
-import calMoveSvg from 'lineicons/assets/svgs/regular/arrow-all-direction.svg?raw';
-import calWindowSvg from 'lineicons/assets/svgs/regular/monitor.svg?raw';
-import calLayersSvg from 'lineicons/assets/svgs/regular/layers-1.svg?raw';
 import calParallaxSvg from 'lineicons/assets/svgs/regular/expand-arrow-1.svg?raw';
-import calStartSvg from 'lineicons/assets/svgs/regular/play.svg?raw';
-import calApplySvg from 'lineicons/assets/svgs/regular/check.svg?raw';
-import calRedoSvg from 'lineicons/assets/svgs/regular/refresh-circle-1-clockwise.svg?raw';
-import calCancelSvg from 'lineicons/assets/svgs/regular/arrow-left.svg?raw';
 import mouse from 'lineicons/assets/svgs/regular/mouse-2.svg?raw';
 import themeSvg from 'lineicons/assets/svgs/regular/colour-palette-3.svg?raw';
 import themeLightSvg from 'lineicons/assets/svgs/regular/sun-1.svg?raw';
@@ -197,8 +184,9 @@ const target = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="no
 const crosshair = drawn('M12 2.75v5M12 16.25v5M2.75 12h5M16.25 12h5M12 12h.01M17.5 12a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z');
 // Gyro: a gamepad's outline with a turning arrow over it
 const gyro = drawn('M7.2 11.2h9.6l3.84 1.44 1.92 5.2-2.4 2.4-4.32-2.6H8.16l-4.32 2.6-2.4-2.4 1.92-5.2ZM6 6.5a8.5 5 0 0 1 12 0M18 6.5l.4-2.6M18 6.5l-2.6-.2');
-// Calibrate: an eye in a frame's four corners
+// Camera Tracking: an eye in a frame's four corners
 const calibrate = drawn('M3 7.5V4.5a1.5 1.5 0 0 1 1.5-1.5h3M16.5 3h3A1.5 1.5 0 0 1 21 4.5v3M21 16.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M7.5 21h-3A1.5 1.5 0 0 1 3 19.5v-3M6.5 12s2-3.5 5.5-3.5 5.5 3.5 5.5 3.5-2 3.5-5.5 3.5S6.5 12 6.5 12ZM12 12h.01');
+const more = drawn('M5 11.4a.6.6 0 1 0 0 1.2.6.6 0 0 0 0-1.2ZM12 11.4a.6.6 0 1 0 0 1.2.6.6 0 0 0 0-1.2ZM19 11.4a.6.6 0 1 0 0 1.2.6.6 0 0 0 0-1.2Z');
 // Smoothing: a jagged line made smooth
 const smoothing = drawn('M2.75 15.5l2.5-4 2 3 2-5M10.5 12c2.5 0 3-4 5.25-4s2.5 4 5.5 4');
 
@@ -282,6 +270,7 @@ const ICONS = {
   dropdown: recolour(chevronDown),
   dropdownOpen: recolour(chevronUp),
   check: recolour(check),
+  more, // (an ellipsis: the button opens a panel of its own)
   accessibility,
   about,
   controls,
@@ -291,26 +280,13 @@ const ICONS = {
   vsyncOff,
   controllerGuideOn,
   controllerGuideOff,
-  // the calibration screens' controls (Lineicons)
-  calWidth: recolour(calWidthSvg),
-  calHeight: recolour(calHeightSvg),
+  // the Camera Tracking panel's fields (Lineicons)
   calSeat: recolour(calSeatSvg),
-  calDepth: recolour(calDepthSvg),
-  calTilt: recolour(calTiltSvg),
-  calPan: recolour(calPanSvg),
   calCamera: recolour(calCameraSvg),
-  calEye: recolour(calEyeSvg),
   calSpeed: recolour(calSpeedSvg),
   load: recolour(calSpeedSvg), // (the Performance panel: LI gauge-1)
   calSmooth: recolour(calSmoothSvg),
-  calMove: recolour(calMoveSvg),
-  calWindow: recolour(calWindowSvg),
-  calLayers: recolour(calLayersSvg),
   calParallax: recolour(calParallaxSvg),
-  calStart: recolour(calStartSvg),
-  calApply: recolour(calApplySvg),
-  calRedo: recolour(calRedoSvg),
-  calCancel: recolour(calCancelSvg),
   bowSway: recolour(bowSwaySvg),
   theme: recolour(themeSvg),
   themeLight: recolour(themeLightSvg),

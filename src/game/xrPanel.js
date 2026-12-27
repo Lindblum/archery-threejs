@@ -492,8 +492,8 @@ export class XRPanel {
         right = x0 - 24;
       }
       const list = item.group ?? item.dropdown;
-      if (list) {
-        const img = iconImage(list.open ? 'dropdownOpen' : 'dropdown', redraw);
+      if (list || item.more) {
+        const img = iconImage(item.more ? 'more' : list.open ? 'dropdownOpen' : 'dropdown', redraw);
         if (img.complete && img.naturalWidth) ctx.drawImage(img, right - TRAILING, r.y + (r.h - TRAILING) / 2, TRAILING, TRAILING);
         right -= TRAILING + ICON_GAP;
       }

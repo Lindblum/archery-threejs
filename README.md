@@ -54,14 +54,15 @@ Results and top scores record the aim assists used.
 
 - **Gyro Turning** (Off / While Drawn / Always): read over WebHID (Chrome-based browsers): DualShock 4,
   DualSense, Switch Pro, Joy-Cons. Rest bias is removed automatically.
-- **Camera**: the webcam for the features below. **Camera Tracking Calibration** is one panel for all of
-  them: the camera's picture and a 3D map, then sections: **Camera Settings** (display size, camera place
-  and angle, fields of view, **Set Home Position** (R3), the home they share), **Head Tracking** (H),
-  **Head Turning** (C), each with its finer settings and calibration.
-- **Head Turning**: the view turns toward where your face points; the arrow still flies where the bow
-  points. A 5-dot calibration fits the head's facing (the eyes are ignored).
-- **Head Tracking**: **Move** (the game camera follows your head, × Motion Multiplier) or **Window** (the
-  browser acts as a window into the world, Window Depth placing it), Tracking Smoothing steadying it.
+- **Camera**: the webcam for the features below. **Camera Tracking** (C) is their panel: the camera's picture,
+  **Set Home Position** (R3; pressed looking at the screen, it keeps where you are and the way you face, so the
+  camera can sit anywhere), Camera FoV, and both features' finer settings. Nothing to calibrate.
+- **Head Tracking** (On / Off): the game camera follows your head from home, × Motion Multiplier, steadied by
+  Tracking Smoothing.
+- **Head Turning** (On / Off): the view turns the way you turn your face from home; the arrow still flies where
+  the bow points.
+- **Only Track While Aiming** (On / Off): both of these only with the bow drawn. It's the game's own (`Game.js`),
+  not part of `src/eye/`.
 - Within 10% of the edge of the camera's picture, a dashed orange outline shows where your head is, clearer the
   nearer the edge; out of the picture, it stays where it was, red.
 
@@ -69,8 +70,8 @@ Results and top scores record the aim assists used.
 
 - `src/game/`: `Game.js` (loop, player, bow, round, overlay), `world.js`, `skies.js`, `course.js`, `bow.js`, `arrows.js`,
   `input.js`, `gyro.js`, `leaderboard.js`, `xr.js`, `xrPanel.js`.
-- `src/eye/`: `tracker.js`, `calibration.js`, `display.js`, `position.js`, `head.js`, the maps
-  (`awarenessMap.js`, `headMap.js`) and wizards (`EyeWizard.jsx`, `HeadWizard.jsx`).
+- `src/eye/`: `tracker.js` (MediaPipe on the webcam), `position.js` (range, home), `head.js` (Head Tracking and
+  Turning), `CameraPanel.jsx`, `headPicture.js` and `headModel.js` (the head drawn), `headGuide.js` (the edge warning).
 - `src/perf.js`: the Performance panel's figures (threejs-ui's, copied unchanged); the gauge button opens it, without pausing.
 - `src/Hud.jsx`, `menu.js`, `Icon.jsx`, `styles.css`, `sound.js`: the shared menu shell; `controlsGuide.js`
   (threejs-ui's), `controls.js` (this game's bindings).

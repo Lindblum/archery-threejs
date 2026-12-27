@@ -2,10 +2,11 @@
 // head's outline, dashed, where it is in the picture (mirrored, the picture's edges on the view's).
 // Orange, and clearer the nearer the edge; once out of sight it stays where it was, red.
 
+import { headOutline } from './headPicture.js';
 import { edgeNearness } from './position.js';
 
 const ORANGE = '#ff9a3c';
-const RED = '#ff6e60'; // (the calibration screens' head's, out of range)
+const RED = '#ff6e60'; // (as the head's out of range: position.js)
 const LOST_MS = 300; // (a frame or two without a face isn't out of sight)
 const STALE_MS = 500; // a frame older than this is no longer where the head is
 const GLIDE_S = 0.05; // the 30 Hz camera's steps glided over
@@ -21,20 +22,17 @@ export class HeadGuide {
 
   /**
    * What to draw now (performance.now(), ms), or null: { x, y, shape ([x, y] about it, shares of the
-   * view's height), alpha, colour }. `latest`: the tracker's frame; `outline(latest)`: the head's
-   * outline in the picture ([u, v] shares of it, or null); `aspect`: the picture's.
+   * view's height), alpha, colour }. `latest`: the tracker's frame; the picture `vw` × `vh`.
    */
-  update(latest, now, outline, aspect) {
+  update(latest, now, vw, vh) {
     const dt = Math.min(0.1, (now - this.t) / 1000);
     this.t = now;
     if (latest?.face && now - latest.time < STALE_MS) {
       if (latest.time !== this.time) {
-        const pts = outline(latest);
-        if (pts?.length) {
-          const u = pts.reduce((sum, p) => sum + p[0], 0) / pts.length;
-          const v = pts.reduce((sum, p) => sum + p[1], 0) / pts.length;
-          this.last = { x: 0.5 - u, y: v - 0.5, shape: pts.map((p) => [(u - p[0]) * aspect, p[1] - v]), near: edgeNearness(latest) };
-        }
+        const pts = headOutline(latest, vw, vh);
+        const u = pts.reduce((sum, p) => sum + p[0], 0) / pts.length;
+        const v = pts.reduce((sum, p) => sum + p[1], 0) / pts.length;
+        this.last = { x: 0.5 - u, y: v - 0.5, shape: pts.map((p) => [((u - p[0]) * vw) / vh, p[1] - v]), near: edgeNearness(latest) };
         this.time = latest.time;
       }
       this.seenAt = now;
