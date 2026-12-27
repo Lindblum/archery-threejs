@@ -17,6 +17,7 @@ export const CONTROLS = {
       { keys: ['Enter', '/', 'Esc'], action: 'Options (Esc frees the mouse first)' },
       { keys: ['Alt', '2'], action: 'View Mode: Normal (2D)' },
       { keys: ['Alt', '3'], action: 'View Mode: 3D: SBS (Half)' },
+      { keys: ['Alt', 'P'], action: 'Performance on / off' },
       { keys: ['W', 'S', '/', '↑', '↓'], action: 'Mouse over a menu: step through it' },
       { keys: ['A', 'D', '/', '←', '→'], action: 'Mouse over a menu: set a slider' },
       { keys: ['Enter', '/', 'Space'], action: 'Mouse over a menu: press' },

@@ -89,7 +89,7 @@ const DEFAULTS = {
   turning: 'smooth',
   movement: 'smooth',
   arrowPath: false,
-  performanceOpen: false, // (the Performance panel, left open)
+  performanceOpen: false, // (the Performance panel: closed each time the page starts)
   ...Object.fromEntries(Object.entries(SLIDERS).map(([k, spec]) => [k, spec.default])),
 };
 const TOGGLES = ['sightPins', 'invertY', 'vsync', 'arrowPath', ...CAMERA_TOGGLES, 'trackAiming'];
@@ -104,7 +104,7 @@ function loadSettings() {
   } catch {
     // (nothing kept)
   }
-  const out = { ...DEFAULTS, ...saved };
+  const out = { ...DEFAULTS, ...saved, performanceOpen: false };
   // (Head Turning was Off, While Drawn or Always, with Eye Tracking's own switch before that)
   if (saved.headTurning === undefined && saved.eyeMode) {
     out.headTurning = saved.eyeMode !== 'off' && saved.eyeTrack !== false;
@@ -493,7 +493,7 @@ export default function App() {
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
   useMenuKeys(selectRef);
-  // Alt + 2: Normal; Alt + 3: 3D: SBS (Half) (not in Camera Tracking)
+  // Alt + 2: Normal; Alt + 3: 3D: SBS (Half) (not in Camera Tracking); Alt + P: Performance
   useViewKeys({
     view: inXR ? 'hmd' : settings.view,
     views: cameraPanel ? [] : env.views,
@@ -503,6 +503,10 @@ export default function App() {
         viewAfterXR.current = next;
         game.current?.exitXR();
       } else set({ view: next });
+    },
+    performance: () => {
+      playTick();
+      set({ performanceOpen: !settings.performanceOpen });
     },
   });
   // a slider's drag let go off the slider: the text size takes (threejs-ui)
@@ -529,7 +533,7 @@ export default function App() {
         // C: Camera Tracking
         e.preventDefault();
         openCameraPanel();
-      } else if (e.code === 'KeyP' && cardNav.tertiary && !open) {
+      } else if (e.code === 'KeyP' && !e.altKey && cardNav.tertiary && !open) {
         e.preventDefault();
         cardNav.tertiary();
       } else if (cardNav.act && !open && /^Arrow/.test(e.code)) {

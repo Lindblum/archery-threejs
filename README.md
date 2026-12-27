@@ -34,7 +34,7 @@ Full draw takes about a second (arrows leave at 82 m/s); held past 3.5 s the aim
 Options → Display → View Mode → **XR: HMD Stereo** (or the headset button). The bow is in your left hand
 (**Handedness** swaps them); hold the right trigger or grip at the string to nock and draw (about 55 cm is
 full draw), let go to loose. The left stick walks (**XR Movement: Teleport** throws an arc instead), the right
-turns (**XR Turning**: Smooth or Snap). B / Y opens Options; a grip carries a panel. The gauge beside Options opens Performance. Gyro, face and head
+turns (**XR Turning**: Smooth or Snap). B / Y opens Options; a grip carries a panel. The gauge beside Options opens Performance (`Alt+P`, windowed). Gyro, face and head
 settings are disabled in XR.
 
 ## Courses and scoring
