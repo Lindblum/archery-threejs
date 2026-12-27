@@ -1,4 +1,4 @@
-// The warning that the head is leaving the camera's picture, on the game's overlay (Game.js): the
+// The warning that the head is leaving the camera's picture, over the scene (HeadGuide.jsx): the
 // head's outline, dashed, where it is in the picture (mirrored, the picture's edges on the view's).
 // Orange, and clearer the nearer the edge; once out of sight it stays where it was, red.
 
@@ -11,7 +11,7 @@ const LOST_MS = 300; // (a frame or two without a face isn't out of sight)
 const STALE_MS = 500; // a frame older than this is no longer where the head is
 const GLIDE_S = 0.05; // the 30 Hz camera's steps glided over
 
-export class HeadGuide {
+export class HeadWatch {
   constructor() {
     this.last = null; // the last outline: { x, y (its middle, shares of the view from its middle), shape, near }
     this.shown = null; // its middle as drawn, glided

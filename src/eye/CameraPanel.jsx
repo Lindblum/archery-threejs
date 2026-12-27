@@ -1,35 +1,28 @@
-// Controls → Camera Tracking: one panel, centred over the game, for the camera's features. The camera's
+// Controls → Camera Tracking: one panel, centred over the app, for the camera's features. The camera's
 // picture with the head drawn over it (green where the camera follows it well, amber near the picture's
 // edge, red out of range), then Set Home Position and Camera FoV, and Head Tracking and Head Turning,
-// each with its settings. What it shows is steadied as the game steadies it (head.js).
+// each with its settings. What it shows is steadied as the app's is (head.js).
 // Keys: Esc (or the pad's B) closes it; R3, or a right click on the picture, sets home.
 
 import { useEffect, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
-import { ResizeHandle } from '../Hud.jsx';
-import { EYE_SENSITIVITY, EYE_SMOOTHING, HEAD_PARALLAX, HEAD_SMOOTHING, splitLabel } from '../menu.js';
 import { playTick } from '../sound.js';
 import { HeadTracker, offsetText } from './head.js';
 import { drawHeadPicture, headOutline } from './headPicture.js';
+import { EYE_SENSITIVITY, EYE_SMOOTHING, HEAD_PARALLAX, HEAD_SMOOTHING } from './options.js';
 import { CAMERA_FOV, headCheck, homePlace, loadHome, movesText, saveFov, saveHome } from './position.js';
+import { read, write } from './store.js';
+import './camera.css';
 
-const SIZE_KEY = 'archery.calPanel';
-const PICTURE_KEY = 'archery.eyePane.camera';
+const SIZE_KEY = 'calPanel';
+const PICTURE_KEY = 'eyePane.camera';
 const LOST_MS = 300; // (a frame or two without a face isn't out of sight)
 
-const kept = (key) => {
-  try {
-    return JSON.parse(localStorage.getItem(key));
-  } catch {
-    return null;
-  }
-};
-const keep = (key, value) => (value ? localStorage.setItem(key, JSON.stringify(value)) : localStorage.removeItem(key));
 const percent = (v) => `${Math.round(v * 100)}%`;
 
 /** "Name: Value", as the menu's fields read. */
 function FieldLabel({ text }) {
-  const { name, value } = splitLabel(text);
+  const [name, value] = text.split(': ');
   return (
     <span className="label">
       <span className="name">{value ? `${name}:` : name}</span>
@@ -62,9 +55,9 @@ function Picture({ canvas, onSetHome }) {
   const box = useRef(null);
   useEffect(() => {
     const el = box.current;
-    el.style.width = kept(PICTURE_KEY)?.w ?? '';
+    el.style.width = read(PICTURE_KEY)?.w ?? '';
     // (a drag of the corner sets the inline width)
-    const watch = new ResizeObserver(() => el.style.width && keep(PICTURE_KEY, { w: el.style.width }));
+    const watch = new ResizeObserver(() => el.style.width && write(PICTURE_KEY, { w: el.style.width }));
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
@@ -75,7 +68,7 @@ function Picture({ canvas, onSetHome }) {
       onDoubleClick={(e) => {
         if (e.target !== box.current) return;
         box.current.style.width = '';
-        keep(PICTURE_KEY, null);
+        write(PICTURE_KEY, null);
       }}
     >
       <canvas
@@ -90,9 +83,35 @@ function Picture({ canvas, onSetHome }) {
   );
 }
 
+/** The panel's corner: drags it to a size (both sides alike, as it stays in the middle); a double-click, null: as it was. */
+function Corner({ onResize }) {
+  const onPointerDown = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const corner = e.currentTarget;
+    const { offsetWidth, offsetHeight } = corner.closest('.cam-panel');
+    const { clientX, clientY } = e;
+    const within = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    corner.setPointerCapture(e.pointerId);
+    const onMove = (m) =>
+      onResize({
+        width: within(offsetWidth + 2 * (m.clientX - clientX), 200, window.innerWidth - 24),
+        height: within(offsetHeight + 2 * (m.clientY - clientY), 120, window.innerHeight - 24),
+      });
+    const ends = ['pointerup', 'pointercancel'];
+    const onEnd = () => {
+      corner.removeEventListener('pointermove', onMove);
+      ends.forEach((type) => corner.removeEventListener(type, onEnd));
+    };
+    corner.addEventListener('pointermove', onMove);
+    ends.forEach((type) => corner.addEventListener(type, onEnd));
+  };
+  return <div className="cam-resize" onPointerDown={onPointerDown} onDoubleClick={() => onResize(null)} title="Resize (double-click to fit)" />;
+}
+
 /** `tracker`: the camera's (tracker.js); `settings` and `onSetting({ … })`: the app's; `onClose()`. */
 export default function CameraPanel({ tracker, settings, onSetting, onClose }) {
-  const [size, setSize] = useState(() => kept(SIZE_KEY));
+  const [size, setSize] = useState(() => read(SIZE_KEY));
   const [, setStatus] = useState(tracker.status); // (drawn again as the camera starts, or fails)
   useEffect(() => tracker.subscribe((what) => what === 'status' && setStatus(tracker.status)), [tracker]);
   const [fov, setFov] = useState(tracker.fov);
@@ -121,7 +140,7 @@ export default function CameraPanel({ tracker, settings, onSetting, onClose }) {
   now.current = { setHomeHere, close, home, turning: settings.headTurning };
 
   useEffect(() => {
-    // (its own keys: the game's and the menu's don't hear them)
+    // (its own keys: the app's and the menu's don't hear them)
     const onKey = (e) => {
       e.stopPropagation();
       if (e.code !== 'Escape' && e.code !== 'Backspace') return;
@@ -258,11 +277,10 @@ export default function CameraPanel({ tracker, settings, onSetting, onClose }) {
             />
           </div>
         </div>
-        <ResizeHandle
-          stretch={2}
+        <Corner
           onResize={(s) => {
             setSize(s);
-            keep(SIZE_KEY, s);
+            write(SIZE_KEY, s);
           }}
         />
       </aside>

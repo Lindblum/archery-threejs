@@ -102,7 +102,7 @@ export function useMenuKeys(selectRef) {
     };
     const onKey = (e) => {
       const action = MENU_KEYS[e.code];
-      if (!action || !menuPointer.over) return;
+      if (!action || !menuPointer.over || !menuNav.open) return; // (closed, the mouse may still rest on its button: the keys are the game's)
       // typing in the search field: the keys are its (W and S letters too), but the arrows up and down still move through the panel
       if (e.target.matches?.('input[type="search"]') && e.code !== 'ArrowUp' && e.code !== 'ArrowDown') return;
       if (e.type === 'keyup') return void act(action, { release: true });
@@ -118,6 +118,7 @@ export function useMenuKeys(selectRef) {
         }
         return;
       }
+      if (!menuNav.open) return;
       const list = controls();
       if (!list.length) return;
       let at = list.indexOf(document.activeElement);

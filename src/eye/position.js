@@ -2,30 +2,23 @@
 // it, and home, the place and facing Set Home Position keeps (per camera).
 // In the camera's space (cm): x to the player's left, y up, z toward the player (negative).
 
+import { read, write } from './store.js';
+
 export const NEAREST = 30; // (nearer, or farther than FARTHEST, the tracker loses accuracy)
 export const FARTHEST = 120;
 const EDGE = 0.1; // the eyes (at the bottom, the chin) within this share of the picture's edge: near its edge
 
-const HOME_KEY = 'archery.eyeSeat';
-const FOV_KEY = 'archery.cameraFov';
-const OLD_DISPLAY_KEY = 'archery.eyeDisplay'; // (where the field of view was kept, with the display's size)
+const HOME_KEY = 'eyeSeat';
+const FOV_KEY = 'cameraFov';
 
 /** The camera's field of view, corner to corner (degrees), as webcams' specifications give it. */
 export const CAMERA_FOV = Object.freeze({ min: 30, max: 120, step: 1, default: 78 });
 
-const read = (key) => {
-  try {
-    return JSON.parse(localStorage.getItem(key));
-  } catch {
-    return null;
-  }
-};
-
 export function loadFov() {
-  const fov = read(FOV_KEY) ?? read(OLD_DISPLAY_KEY)?.fov;
+  const fov = read(FOV_KEY);
   return Number.isFinite(fov) ? Math.min(CAMERA_FOV.max, Math.max(CAMERA_FOV.min, fov)) : CAMERA_FOV.default;
 }
-export const saveFov = (fov) => localStorage.setItem(FOV_KEY, JSON.stringify(fov));
+export const saveFov = (fov) => write(FOV_KEY, fov);
 
 /**
  * How much farther the head is than MediaPipe makes it, for a camera's diagonal `fov` and picture
@@ -40,7 +33,7 @@ export const depthScale = (fov, aspect = 16 / 9) => (Math.tan((63 * Math.PI) / 3
  * picture, shares of it), fov (Camera FoV then) }.
  */
 export const loadHome = (camera) => (camera && read(HOME_KEY)?.[camera]) || null;
-export const saveHome = (camera, home) => localStorage.setItem(HOME_KEY, JSON.stringify({ ...read(HOME_KEY), [camera]: home }));
+export const saveHome = (camera, home) => write(HOME_KEY, { ...read(HOME_KEY), [camera]: home });
 
 /** Where `home` is (cm) with Camera FoV `fov` now: its distance rescaled from the one it was set with. */
 export function homePlace(home, fov) {

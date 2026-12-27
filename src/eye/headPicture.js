@@ -1,6 +1,6 @@
 // The camera's picture as the Camera Tracking panel shows it (mirrored, as a mirror is): the head drawn
 // over it (headModel.js), home a dashed outline, and where Head Turning takes the face to point a blue
-// ring. And the head's outline in the picture, for home and for the game's warning (headGuide.js).
+// ring. And the head's outline in the picture, for home and for the warning (headWatch.js).
 
 import { FACE_AT, FIT_AT, drawHeadModel, headEnvelope } from './headModel.js';
 import { atHome, headCheck, headColour } from './position.js';

@@ -37,8 +37,7 @@ import { BODY as EDGE, CLEAR_BONUS_PER_SECOND, COUNTDOWN_SECONDS, FACE_HEIGHT, P
 import { perfFrameEnd, perfFrameStart, setPerf } from '../perf.js';
 import { playBeep, playEnd, playHit, playLoose, playScore, playWarn, startCreak } from '../sound.js';
 import { XRPlay } from './xr.js';
-import { HeadTracker } from '../eye/head.js';
-import { drawHeadGuide } from '../eye/headGuide.js';
+import { HeadTracker, turnStep } from '../eye/head.js';
 
 const EYE_HEIGHT = 1.62;
 const BODY = 0.35; // the player's radius, against walls and trunks
@@ -299,14 +298,6 @@ export class Game {
   /** `fn()` → the face tracker's latest frame (tracker.js), for Head Tracking and Head Turning. */
   setHeadSource(fn) {
     this.headSource = fn;
-  }
-
-  /**
-   * `fn()` → the head's outline to draw while it's near the edge of the camera's picture or out of it
-   * (eye/headGuide.js's HeadGuide), or null while all's well.
-   */
-  setTrackGuide(fn) {
-    this.trackGuide = fn;
   }
 
   /** The camera's home ({ place, forward }: eye/position.js), or null. */
@@ -655,27 +646,10 @@ export class Game {
       p.yaw += gyro.yaw * this.settings.gyroSensitivity * DEG;
       p.pitch += gyro.pitch * this.settings.gyroSensitivity * DEG;
     }
-    // Head Turning: as a gyro would, the view turns toward where you look, at a rate in step
-    // with how far off the middle that is. Keep looking at a target and it comes to the middle,
-    // slowing as it nears (the gaze nears the middle with it). Past a small still patch, so the
-    // reticle can be held; quicker with the bow up, and with Turn Multiplier.
-    if (this.gaze) {
-      const DEAD = 0.06; // (a share of the half-view)
-      const sens = this.settings.eyeSensitivity ?? 1;
-      const SETTLE_S = (drawn ? 0.45 : 0.7) / sens; // the time to close most (63%) of the gap
-      const MAX_RATE = 120 * DEG * sens; // per second
-      const tanY = Math.tan((this.camera.fov * DEG) / 2);
-      const tanX = tanY * this.camera.aspect;
-      const mag = Math.hypot(this.gaze.x, this.gaze.y);
-      if (mag > DEAD) {
-        const k = (mag - DEAD) / mag; // (the still patch taken off, smoothly)
-        const offYaw = Math.atan(this.gaze.x * k * tanX);
-        const offPitch = Math.atan(this.gaze.y * k * tanY);
-        const step = (off) => clamp(off / SETTLE_S, -MAX_RATE, MAX_RATE) * dt;
-        p.yaw -= step(offYaw);
-        p.pitch += step(offPitch);
-      }
-    }
+    // Head Turning (eye/head.js): the view turns the way the face does, quicker with the bow up
+    const turn = turnStep(this.gaze, this.camera, dt, this.settings.eyeSensitivity, drawn ? 0.45 : 0.7);
+    p.yaw += turn.yaw;
+    p.pitch += turn.pitch;
     p.pitch = clamp(p.pitch, -80 * DEG, 80 * DEG);
   }
 
@@ -1031,12 +1005,10 @@ export class Game {
     // Head Tracking: the aim's a line from the home eye (the bow's), seen from the head: off the middle
     if (!aimPoint && this.headOff) aimPoint = new THREE.Vector3(0, 0, -50).applyQuaternion(this.camera.quaternion).add(this.holder.position);
     const eyeInverse = new THREE.Matrix4();
-    const guide = this.trackGuide?.() ?? null;
     for (const v of views) {
       const lw = v.width / v.squeeze; // (the logical width drawn in, before the squeeze)
       g.setTransform(dpr * v.squeeze, 0, 0, dpr, dpr * (v.x + v.width / 2), dpr * (h / 2));
       const toScreen = (ndc) => ({ x: ndc.x * v.ndcX * (lw / 2), y: -ndc.y * (h / 2) });
-      if (guide) drawHeadGuide(g, guide, lw, h);
       // things in the world: through this eye's own camera (in stereo each eye sees them from its side, at their depth)
       eyeInverse.copy(v.camera.matrixWorld).invert();
       const project = (p) => {

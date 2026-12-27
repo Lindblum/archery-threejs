@@ -1,9 +1,10 @@
 // The head followed from the tracker's frames (tracker.js), against home: the place and the facing
 // Set Home Position keeps (position.js), else those of the first face seen; R3 / the right button makes
 // it where the head is now.
-//   - Head Tracking: how far the head is from home, steadied, in the view's terms (cm: x right, y up,
-//     z back, away from the screen); the game moves its camera by that.
-//   - Head Turning: how far the face is turned from home's facing; the game turns its view by that.
+//   - Head Tracking (`offset`): how far the head is from home, steadied, in the view's terms (cm: x right,
+//     y up, z back, away from the screen); the app moves its camera by that.
+//   - Head Turning (`turn`, then `turnStep`): how far the face is turned from home's facing; the app
+//     turns its view by that.
 // Home's facing stands for the way to the screen, so the camera may sit anywhere and point any way: at
 // home you look at the screen, and a lean toward it is a lean in.
 
@@ -12,7 +13,7 @@ import { FARTHEST, NEAREST } from './position.js';
 // the tracker's jitter (a few mm, more in depth) let through only past this much, so a still head
 // holds the view still; twice as much where the app asks (aiming, where the least shake shows)
 const BACKLASH = { x: 0.5, y: 0.5, z: 1.2 }; // cm
-const GLIDE_S = 0.035; // the 30 Hz camera's steps glided over at the game's frame rate
+const GLIDE_S = 0.035; // the 30 Hz camera's steps glided over at the app's frame rate
 const REACH = 60; // cm: the most the head is taken to move across or up
 // Tracking Smoothing (0..0.95; 0: only the steadying above and the filters' own): a median of more
 // frames (single bad ones thrown out), the filters' cut-offs lowered, at rest and as speed loosens
@@ -24,6 +25,8 @@ const BETA = 0.06;
 // Head Turning: the face turned this far (degrees) off home's facing is the view's edge
 const TURN_ACROSS = 23.4;
 const TURN_UP = 13.7;
+const STILL = 0.06; // (a share of the half-view)
+const MAX_RATE = (120 * Math.PI) / 180; // per second
 const FACING_S = 0.15; // the facing a new home takes, steadied over about this
 const STALE_MS = 400; // the face unseen this long: no turn
 
@@ -50,6 +53,23 @@ function offsetFrom(place, home) {
 export function offsetText(o) {
   const part = (v, pos, neg) => (Math.abs(v) < 1 ? null : `${Math.round(Math.abs(v))} cm ${v > 0 ? pos : neg}`);
   return [part(o.x, 'right', 'left'), part(o.y, 'up', 'down'), part(o.z, 'back', 'in')].filter(Boolean).join(', ') || 'at home';
+}
+
+/**
+ * Head Turning's step for a frame of `dt` seconds: { yaw, pitch } (radians) to add to the view's (yaw
+ * grows to the left, pitch up, as three.js's). `turned`: HeadTracker's turn(), or null; `camera`: its
+ * `fov` (degrees, up and down) and `aspect`. As a gyro would, the view turns the way the face does, at
+ * a rate in step with how far off home that is; past a small still patch, so it can be held.
+ * `multiplier`: Turn Multiplier; `settle`: the seconds to close most (63%) of the gap.
+ */
+export function turnStep(turned, camera, dt, multiplier = 1, settle = 0.7) {
+  const mag = turned ? Math.hypot(turned.x, turned.y) : 0;
+  if (mag <= STILL) return { yaw: 0, pitch: 0 };
+  const k = (mag - STILL) / mag; // (the still patch taken off, smoothly)
+  const tanY = Math.tan((camera.fov * DEG) / 2);
+  const most = MAX_RATE * multiplier;
+  const step = (off) => Math.min(most, Math.max(-most, (off * multiplier) / settle)) * dt;
+  return { yaw: -step(Math.atan(turned.x * k * tanY * camera.aspect)), pitch: step(Math.atan(turned.y * k * tanY)) };
 }
 
 /**
@@ -166,7 +186,7 @@ export class HeadTracker {
     return this.home && this.place ? offsetFrom(this.place, this.home) : null;
   }
 
-  /** Head Tracking: the head's offset from home, { x, y, z } (cm), or null before a home. `dt`, the game's step; `steadier`: more jitter held back. */
+  /** Head Tracking: the head's offset from home, { x, y, z } (cm), or null before a home. `dt`, the frame's seconds; `steadier`: more jitter held back. */
   offset(dt, steadier = false) {
     const o = this.away();
     if (!o) return null;

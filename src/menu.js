@@ -11,6 +11,7 @@
 
 import { ABOUT_LINKS, aboutRows } from './about.js';
 import { controlsGuide } from './controlsGuide.js';
+import { cameraItems, usesCamera } from './eye/options.js';
 import { THEMES, themeLabel, themeOptions } from './theme.js';
 import { controlsFor } from './controls.js';
 import { COURSES, PRACTICE, courseById } from './game/course.js';
@@ -99,14 +100,6 @@ export const PICK_PREFIX = 'pick:';
 /** Controls → Aim Sensitivity (mouse and right stick) and Gyro Sensitivity: a multiplier. */
 export const AIM_SENSITIVITY = Object.freeze({ min: 0.25, max: 2, step: 0.05, default: 1 });
 export const GYRO_SENSITIVITY = Object.freeze({ min: 0.25, max: 2, step: 0.25, default: 1 });
-/** Controls → Turn Multiplier: how fast the view turns toward where your face points (1: as it did). */
-export const EYE_SENSITIVITY = Object.freeze({ min: 0.05, max: 2, step: 0.05, default: 1 });
-/** Controls → Path Smoothing: how much the face's aim is steadied (more: steadier, slower to follow). */
-export const EYE_SMOOTHING = Object.freeze({ min: 0, max: 0.95, step: 0.05, default: 0.5 });
-/** Controls → Motion Multiplier: how far the camera moves for the head's move (1: as far). */
-export const HEAD_PARALLAX = Object.freeze({ min: 0.25, max: 5, step: 0.25, default: 2 });
-/** Tracking Smoothing (Camera Tracking): how much the head's place is steadied (more: steadier, slower to follow). */
-export const HEAD_SMOOTHING = Object.freeze({ min: 0, max: 0.95, step: 0.05, default: 0.25 });
 /** Display → Field of View (degrees, top to bottom): the game camera's, before drawing zooms it. */
 export const GAME_FOV = Object.freeze({ min: 40, max: 100, step: 2, default: 72 });
 
@@ -182,9 +175,6 @@ export const padName = (id) => {
   return known ?? shortPadName(id);
 };
 const shortPadName = (id) => (id ?? '').replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i, '').replace(/\s*\((?:STANDARD GAMEPAD|XInput[^)]*|Vendor:[^)]*)[^)]*\)/gi, '').replace(/\s+/g, ' ').trim() || 'Gamepad';
-/** Camera's choice that asks to use the cameras, so they can be listed (the browser hides them until then). */
-export const ALLOW_CAMERAS = 'allow-cameras';
-const cameraName = (camera, i) => (camera.label || `Camera ${i + 1}`).replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i, '');
 
 /**
  * Items: the groups Game, Top Scores, Controls, Display, Accessibility and About. `env`: { views, input, gamepads:
@@ -231,13 +221,13 @@ function settingsById(state, env) {
   const screenStereo = SCREEN_STEREO_VIEWS.includes(state.view);
   const pads = env.gamepads ?? [];
   const gyro = env.gyro ?? {};
-  const hidden = (env.cameras ?? []).some((c) => !c.deviceId);
-  const cameras = (env.cameras ?? []).filter((c) => c.deviceId);
   const currentPad = state.gamepad === 'auto' ? null : pads.find((p) => p.id === state.gamepad);
-  const camera = cameras.findIndex((c) => c.deviceId === state.camera);
-  // the camera's two uses, each turned on by itself
-  const headTracking = camera >= 0 && Boolean(state.headTracking);
-  const headTurning = camera >= 0 && Boolean(state.headTurning);
+  // Camera, Camera Tracking, Head Turning and Head Tracking (eye/options.js)
+  const tracking = cameraItems(state, env, (choices, current) => dropdown(state, 'camera', choices, current), {
+    recentre: 'R3 or the right button',
+    turning: 'The arrow still flies where the bow points',
+  });
+  const trackingOn = usesCamera(state, env);
   const items = [
     // --- Game ---
     {
@@ -321,58 +311,13 @@ function settingsById(state, env) {
       disabled: !gyro.name || state.gyroMode === 'off',
       title: state.gyroMode === 'off' ? 'Turn Gyro Turning on first' : gyro.name ? 'How far the view turns for a turn of the controller (100%: as far)' : 'No gyro found in a gamepad',
     },
-    {
-      id: 'camera',
-      label: `Camera: ${camera >= 0 ? cameraName(cameras[camera], camera) : 'None'}`,
-      icon: 'camera',
-      dropdown: dropdown(
-        state,
-        'camera',
-        [
-          { value: '', label: 'None', icon: 'camera' },
-          ...cameras.map((c, i) => ({ value: c.deviceId, label: cameraName(c, i), icon: 'camera', title: c.label || undefined })),
-          ...(hidden || !cameras.length
-            ? [{ value: ALLOW_CAMERAS, label: hidden ? 'Allow Cameras…' : 'None Found', icon: 'camera', disabled: !hidden, title: hidden ? 'The browser lists the cameras once the page may use one: it asks' : 'No camera is connected' }]
-            : []),
-        ],
-        camera >= 0 ? state.camera : '',
-      ),
-      title: env.cameraError ?? 'The webcam facing you, for Head Turning and Head Tracking (choosing one asks to use it; each is turned on below)',
-    },
-    {
-      id: 'calibrate',
-      label: 'Camera Tracking',
-      icon: 'calibrate',
-      more: true,
-      disabled: camera < 0,
-      title: camera < 0
-        ? 'Choose a Camera first'
-        : 'The camera\'s picture, your home position, and the finer settings of Head Tracking and Head Turning (or press C)',
-    },
-    {
-      id: 'headTurning',
-      label: `Head Turning: ${onOff(headTurning)}`,
-      icon: headTurning ? 'eyeOn' : 'eyeOff',
-      disabled: camera < 0,
-      title: camera >= 0
-        ? 'Like a gyro: the view turns the way you turn your face from home. The arrow still flies where the bow points. R3 or the right button: the way you face now becomes home'
-        : 'Choose a Camera first',
-    },
-    {
-      id: 'headTracking',
-      label: `Head Tracking: ${onOff(headTracking)}`,
-      icon: headTracking ? 'headOn' : 'headOff',
-      disabled: camera < 0,
-      title: camera >= 0
-        ? 'The in-game camera goes where your head goes: lean to look round things. R3 or the right button: where your head is now becomes home'
-        : 'Choose a Camera first',
-    },
+    ...tracking,
     {
       id: 'trackAiming',
       label: `Only Track While Aiming: ${onOff(state.trackAiming)}`,
       icon: 'target',
-      disabled: !headTracking && !headTurning,
-      title: headTracking || headTurning
+      disabled: !trackingOn,
+      title: trackingOn
         ? 'Head Tracking and Head Turning work only with the bow drawn; lowered, the view stays put'
         : 'Turn on Head Tracking or Head Turning first',
     },

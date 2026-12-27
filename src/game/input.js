@@ -63,7 +63,7 @@ export class Input {
     this.onKey = (e) => {
       if (e.target.closest?.('input, textarea, select')) return;
       if (e.type === 'keydown') {
-        if (menuPointer.over && /^(Key[WASD]|Arrow)/.test(e.code)) return; // (they work the menu)
+        if (menuNav.open && menuPointer.over && /^(Key[WASD]|Arrow)/.test(e.code)) return; // (they work the menu)
         this.keys.add(e.code);
       } else this.keys.delete(e.code);
     };

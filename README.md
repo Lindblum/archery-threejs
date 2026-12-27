@@ -70,8 +70,7 @@ Results and top scores record the aim assists used.
 
 - `src/game/`: `Game.js` (loop, player, bow, round, overlay), `world.js`, `skies.js`, `course.js`, `bow.js`, `arrows.js`,
   `input.js`, `gyro.js`, `leaderboard.js`, `xr.js`, `xrPanel.js`.
-- `src/eye/`: `tracker.js` (MediaPipe on the webcam), `position.js` (range, home), `head.js` (Head Tracking and
-  Turning), `CameraPanel.jsx`, `headPicture.js` and `headModel.js` (the head drawn), `headGuide.js` (the edge warning).
+- `src/eye/`: camera tracking, threejs-ui's `eye/` copied unchanged (its `CAMERA.md` says what each file is).
 - `src/perf.js`: the Performance panel's figures (threejs-ui's, copied unchanged); the gauge button opens it, without pausing.
 - `src/Hud.jsx`, `menu.js`, `Icon.jsx`, `styles.css`, `sound.js`: the shared menu shell; `controlsGuide.js`
   (threejs-ui's), `controls.js` (this game's bindings).
