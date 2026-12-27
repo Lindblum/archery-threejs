@@ -1,6 +1,6 @@
 // The Camera Tracking Calibration panel's shared parts. One panel holds every camera feature's
 // calibration: the camera's picture and a 3D map at the top, then sections that open one at a time:
-// Camera Settings (the display, the camera's place and turn, the fields of view, Set Head Position:
+// Camera Settings (the display, the camera's place and turn, the fields of view, Set Home Position:
 // the same for every feature), then Head Tracking and Head Turning, each with its own
 // settings and its calibration. Opening Head Tracking or Head Turning shows its own map and steps
 // (HeadWizard.jsx, EyeWizard.jsx draw the panel, each with these parts); the map's view is kept
@@ -86,10 +86,11 @@ export function Section({ id, open, onOpen, icon, label, value, title, children 
 }
 
 /**
- * Camera Settings: the display's size, Set Head Position, the camera's place and turn on the display,
- * and the camera's and game's fields of view. `distance`: the face's distance (cm), shown with Camera FoV.
+ * Camera Settings: the display's size, Set Home Position, the camera's place and turn on the display,
+ * and the camera's and game's fields of view. `home`: home's distance from the camera (cm; null: none
+ * set), shown with Set Home Position.
  */
-export function CameraSettings({ display, setDisplay, canSetHead, onSetHead, distance, gameFov, headMode, onSetting }) {
+export function CameraSettings({ display, setDisplay, canSetHead, onSetHead, home, gameFov, headMode, onSetting }) {
   const windowed = headMode === 'window';
   return (
     <div className="eye-display">
@@ -100,10 +101,13 @@ export function CameraSettings({ display, setDisplay, canSetHead, onSetHead, dis
           className="menu-btn"
           disabled={!canSetHead}
           onClick={onSetHead}
-          title="Set where you sit now as your head position: home for Head Tracking, and a dashed outline of your head on the camera's picture (or R3, or a right click on the picture)"
+          title="Set where you sit now as your home position: home for Head Tracking, and a dashed outline of your head on the camera's picture (or R3, or a right click on the picture). The distance is home's, from the camera"
         >
           <Icon name="calSeat" />
-          Set Head Position
+          <span className="label">
+            <span className="name">Set Home Position{home != null && ':'}</span>
+            {home != null && <span className="value">{home} cm</span>}
+          </span>
         </button>
       </div>
       <div className="eye-row">
@@ -132,11 +136,11 @@ export function CameraSettings({ display, setDisplay, canSetHead, onSetHead, dis
       <div className="eye-row">
         <SliderField
           icon="calCamera"
-          label={`Camera FoV: ${display.fov}°${distance ? ` (You: ${distance} cm)` : ''}`}
+          label={`Camera FoV: ${display.fov}°`}
           spec={CAMERA_FOV}
           value={display.fov}
           onChange={(fov) => setDisplay({ ...display, fov })}
-          title="Your camera's field of view, corner to corner (diagonal; 78° is usual). Set it until the distance shown matches your face's real distance from the camera: every feature's sense of depth hangs on it"
+          title="Your camera's field of view, corner to corner (diagonal; 78° is usual). Press Set Home Position, then set this until the distance shown there matches your face's real distance from the camera as you pressed it: every feature's sense of depth hangs on it"
         />
         <SliderField
           icon="calEye"

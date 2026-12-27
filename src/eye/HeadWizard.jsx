@@ -8,28 +8,28 @@
 // camera makes of it); the second of a pair must go the other way. A lean not made within a while is
 // skipped (its usual is kept). Then the result: each reach, whether an axis was turned round, and the
 // head's offset live by the new calibration. Apply keeps it for this camera (head.js).
-// Set Head Position (R3, or a right click on the camera's picture) makes where the head is now home,
-// kept at once (the last leans kept with it), and your head position for Calibrate Head Turning too
+// Set Home Position (R3, or a right click on the camera's picture) makes where the head is now home,
+// kept at once (the last leans kept with it), and your home position for Calibrate Head Turning too
 // (position.js: the dashed oval on the picture, solid when you're back in it).
 // The display's size and the camera's place on it are Calibrate Head Turning's (display.js), set here
 // too: by the fields, or on the map (drag the camera, or an edge). Window takes its view from them.
 // The map shows the game camera's frustum, in Move or Window (switched here too, with Motion
 // Multiplier and Window Depth), to see what a lean does.
 //
-// Keys: Space / Enter (or the pad's A) go on, R (or X) redoes, Esc (or B) goes back; R3, Set Head Position.
+// Keys: Space / Enter (or the pad's A) go on, R (or X) redoes, Esc (or B) goes back; R3, Set Home Position.
 
 import { useEffect, useRef, useState } from 'react';
 import { playScore, playTick } from '../sound.js';
 import { defaultMapView, dragBrowser, dragDisplay, edgeCursor, mapHit, mapProjection, zoomMapView } from './awarenessMap.js';
 import { CAMERA_FOV, CAMERA_X, CAMERA_Y, DISPLAY_HEIGHT, DISPLAY_WIDTH, CAMERA_Z, CAMERA_TILT, CAMERA_PAN, cameraTiltLabel, cameraPanLabel, cameraTurn, cleanDisplay, fitAspect, loadDisplay, saveDisplay } from './display.js';
-import { DEFAULT_SIGNS, viewOffset } from './head.js';
+import { DEFAULT_SIGNS, HeadWindow, viewOffset } from './head.js';
 import { AXIS, drawHeadMap, offsetText } from './headMap.js';
 import { FOV } from '../game/Game.js';
-import { atSeat, headCheck, headPlace, loadSeat, saveSeat } from './position.js';
+import { atSeat, headCheck, headColour, headPlace, homeDistance, loadSeat, saveSeat } from './position.js';
 import { Pane, SliderField, drawPreview, headOutline, padEdges } from './EyeWizard.jsx';
 import { CalPanel, CameraSettings, Section, sharedMapView } from './CameraPanel.jsx';
 import Icon from '../Icon.jsx';
-import { GAME_FOV, HEAD_PARALLAX, HEAD_WINDOW, windowDistanceText } from '../menu.js';
+import { GAME_FOV, HEAD_PARALLAX, HEAD_SMOOTHING, HEAD_WINDOW, windowDistanceText } from '../menu.js';
 
 const STEPS = [
   { id: 'home', text: 'Sit as you will play, facing the screen, and hold still' },
@@ -50,7 +50,7 @@ const MIN_LEAN = { x: 5, y: 3, z: 5 }; // cm: at least this far, to count
 const HOME_NEAR = 3.5; // cm: back home, between leans
 const GIVE_UP_S = 10;
 
-export default function HeadWizard({ tracker, parallax, windowDistance, gameFov = FOV, mode, onSetting, previous, onSave, onDone, onCancel, open, onOpen }) {
+export default function HeadWizard({ tracker, parallax, smoothing, windowDistance, gameFov = FOV, mode, onSetting, previous, onSave, onDone, onCancel, open, onOpen }) {
   const game = useRef(null);
   // (the game camera as the settings make it; Off shown as Move, the mode calibrating turns on)
   const [display, setDisplayState] = useState(loadDisplay);
@@ -79,6 +79,9 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
   useEffect(() => tracker.subscribe((what) => what === 'status' && setStatus(tracker.status)), [tracker]);
   const run = useRef(null);
   const head = useRef({ place: null, speed: 0, time: -1 });
+  // (the head as the game steadies it, Tracking Smoothing and all: what the map shows, but for the leans, measured by `head`)
+  const [steadied] = useState(() => new HeadWindow());
+  steadied.setSmoothing(smoothing);
 
   const start = () => {
     playTick();
@@ -100,8 +103,8 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
     playTick();
     onCancel();
   };
-  // Set Head Position: home where the head is now (on the result, the new calibration's; else kept at
-  // once, the last leans with it, or the usual), and your head position for Head Turning too
+  // Set Home Position: home where the head is now (on the result, the new calibration's; else kept at
+  // once, the last leans with it, or the usual), and your home position for Head Turning too
   const seatRef = useRef({ camera: null, seat: null });
   const setHeadPosition = () => {
     const p = head.current.place;
@@ -253,7 +256,11 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
 
       // the home and calibration to show: the run's, the result, else the last
       const shown = a.phase === 'steps' && s ? { home: s.home, signs: signsOf(s.raw), reach: Object.keys(s.reach).length ? { ...DEFAULT_REACH, ...s.reach } : null } : a.result ?? previous ?? null;
-      const offset = seen && shown?.home && hd.place ? viewOffset(hd.place, shown.home, shown.signs, cameraTurn(displayRef.current)) : null;
+      if (steadied.cal !== shown) steadied.setCalibration(shown);
+      steadied.turn = cameraTurn(displayRef.current);
+      const moved = steadied.update(latest, now / 1000, dt);
+      const place = (a.phase !== 'steps' && steadied.place) || hd.place;
+      const offset = seen && shown?.home && place ? viewOffset(place, shown.home, shown.signs, steadied.turn) : null;
       const text = offset ? offsetText(offset) : '';
       setLive((t) => (t === text ? t : text));
       const v = tracker.video;
@@ -264,34 +271,36 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
         pane.style.aspectRatio = String(aspect);
       }
       const check = headCheck(latest);
-      // (the dashed oval: your head position, as Calibrate Head Turning's; else home)
+      // (the dashed oval: your home position, as Calibrate Head Turning's; else home)
       if (seatRef.current.camera !== tracker.deviceId) seatRef.current = { camera: tracker.deviceId, seat: loadSeat(tracker.deviceId) };
       const seat = seatRef.current.seat;
+      const outside = check?.moves.length ? (check.moves[0] === 'back' ? 'close' : 'far') : null; // (past the tracker's limits)
+      const rgb = headColour({ lost: !seen, outside, edge: check?.edge }); // (the picture's and the map's)
       drawPreview(preview.current, tracker, latest, {
         sat: seat
           ? { outline: seat.outline, envelope: seat.envelope, at: Boolean(latest?.face && atSeat(latest.outline, seat)) }
           : shown?.home
             ? { place: shown.home, at: Boolean(offset && Math.hypot(offset.x, offset.y, offset.z) < HOME_NEAR) }
             : null,
-        check,
-        zone: null,
+        rgb,
+        lost: !seen,
         fov: displayRef.current.fov,
         dots: false,
       });
       const step = a.phase === 'steps' && s ? STEPS[s.index] : null;
       drawHeadMap(map.current, {
-        place: hd.place, // (out of sight: where it was last seen, dotted)
+        place, // (out of sight: where it was last seen, dotted)
         open: seen ? latest.open : undefined, // (the eyes' lids)
         mouth: seen ? latest.mouth : undefined,
         parts: hd.parts, // (the face's eyes, nose and mouth, measured; out of sight, as last seen)
         lost: !seen,
-        outside: check?.moves.length ? (check.moves[0] === 'back' ? 'close' : 'far') : null, // (past the tracker's limits)
+        outside,
+        rgb,
         rotation: hd.rotation,
         home: shown?.home ?? null,
         signs: shown?.signs,
-        reach: shown?.reach,
         lean: step?.axis && !s.returning ? { axis: step.axis, dir: step.dir } : null,
-        offset,
+        offset: offset && a.phase !== 'steps' && moved ? moved : offset, // (the game camera's)
         display: displayRef.current,
         view: mapView.current,
         aspect,
@@ -326,7 +335,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
       setProgress(Math.min(1, s.still / HOME_S));
       if (s.still < HOME_S) return;
       s.home = [0, 1, 2].map((k) => s.samples.reduce((sum, p) => sum + p[k], 0) / s.samples.length);
-      // (home is your head position too, Calibrate Head Turning's: one place for both)
+      // (home is your home position too, Calibrate Head Turning's: one place for both)
       const seat = saveSeat(tracker.deviceId, tracker.latest, tracker.fov, headOutline(tracker.latest, tracker.video.videoWidth, tracker.video.videoHeight, displayRef.current.fov), [...s.home]);
       if (seat) seatRef.current = { camera: tracker.deviceId, seat };
       next(s);
@@ -401,7 +410,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
                 e.preventDefault();
                 setHeadPosition();
               }}
-              title="Right click (or R3): set where you sit now as your head position and home"
+              title="Right click (or R3): set where you sit now as your home position"
             />
           </Pane>
           <Pane id="map">
@@ -444,7 +453,7 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
               setDisplay={setDisplay}
               canSetHead={face && phase !== 'steps'}
               onSetHead={setHeadPosition}
-              distance={face && head.current.place ? Math.round(-head.current.place[2]) : null}
+              home={homeDistance(tracker.deviceId, display.fov, previous?.home)}
               gameFov={gameFov}
               headMode={game.current.mode}
               onSetting={onSetting}
@@ -484,11 +493,21 @@ export default function HeadWizard({ tracker, parallax, windowDistance, gameFov 
                   title="How far the in-game camera moves for a move of your head: 100%, as far"
                 />
               </div>
+              <div className="eye-row">
+                <SliderField
+                  icon="calSmooth"
+                  label={`Tracking Smoothing: ${Math.round(smoothing * 100)}%`}
+                  spec={HEAD_SMOOTHING}
+                  value={smoothing}
+                  onChange={(headSmoothing) => onSetting({ headSmoothing })}
+                  title="How much Head Tracking is steadied: more, less jitter but slower to follow your head; less, quicker but shakier. The map shows it as the game has it"
+                />
+              </div>
             </div>
             {phase === 'intro' && (
               <p className="note">
                 Press Calibrate: hold still a second for home, then lean each way the map's arrow shows, pausing at the end and coming back between. About
-                20 s. Or just Set Head Position (Camera Settings, R3, or right-click the picture) to make where you sit home. In the game, R3 resets home for
+                20 s. Or just Set Home Position (Camera Settings, R3, or right-click the picture) to make where you sit home. In the game, R3 resets home for
                 the moment. Window mode needs Camera Settings set to match your display.
               </p>
             )}

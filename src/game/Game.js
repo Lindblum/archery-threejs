@@ -39,7 +39,7 @@ import { playBeep, playEnd, playHit, playLoose, playScore, playWarn, startCreak 
 import { XRPlay } from './xr.js';
 import { HeadWindow, windowProjection, windowTangents } from '../eye/head.js';
 import { cameraTurn } from '../eye/display.js';
-import { drawEdgeArrow } from '../eye/edgeArrow.js';
+import { drawHeadGuide } from '../eye/headGuide.js';
 
 const EYE_HEIGHT = 1.62;
 const BODY = 0.35; // the player's radius, against walls and trunks
@@ -128,7 +128,7 @@ export class Game {
     this.settings = {
       view: 'normal', stereoDepth: 1, stereoConvergence: 10, background: 'skybox', skybox: 'space', solidColor: '#242424', vsync: true, aimSensitivity: 1, invertY: false,
       gyroMode: 'off', gyroSensitivity: 1, eyeSensitivity: 1, eyeMode: 'off', sightPins: true, vibration: 1, gamepad: 'auto',
-      handedness: 'right', turning: 'smooth', movement: 'smooth', arrowPath: false, xrResolution: 1, headMode: 'off', headParallax: 1, headWindow: 5, headDisplay: null,
+      handedness: 'right', turning: 'smooth', movement: 'smooth', arrowPath: false, xrResolution: 1, headMode: 'off', headParallax: 1, headSmoothing: 0.25, headWindow: 5, headDisplay: null,
     };
     this.minPull = MIN_PULL;
     this.xr = new XRPlay(this); // (the camera goes on its rig, at the world's origin outside XR)
@@ -270,6 +270,7 @@ export class Game {
     if (settings.view && settings.view !== before.view) this.resize();
     if (s.handedness !== before.handedness) this.applyHandedness();
     this.input.padId = this.settings.gamepad;
+    this.head.setSmoothing(s.headSmoothing);
     if (settings.headDisplay !== undefined) this.head.turn = cameraTurn(s.headDisplay);
   }
 
@@ -311,9 +312,8 @@ export class Game {
   }
 
   /**
-   * `fn()` → the camera tracking's guide while it can't see the head well: { x, y } (the way to move
-   * back toward home, the view's terms: right, up; length 0 when there's no telling), `lost` (out of
-   * the picture, else near its edge); or null while all's well.
+   * `fn()` → the head's outline to draw while it's near the edge of the camera's picture or out of it
+   * (eye/headGuide.js's HeadGuide), or null while all's well.
    */
   setTrackGuide(fn) {
     this.trackGuide = fn;
@@ -1068,15 +1068,6 @@ export class Game {
     r.setViewport(0, 0, w, h);
   }
 
-  /**
-   * The camera tracking's guide (setTrackGuide): an arrow at the view's edge pointing the way back
-   * toward home, pulsing, with why; with no way to tell, the words alone at the top. `hw`, `hh`: the
-   * view's half-size, about its middle (where `g` stands).
-   */
-  drawTrackGuide(g, guide, hw, hh) {
-    drawEdgeArrow(g, hw, hh, guide.x, -guide.y);
-  }
-
   /** The overlay: per eye, the targets' markers, the points scored, the reticle and the pins, the gaze. */
   drawOverlay() {
     const g = this.overlay.getContext('2d');
@@ -1106,7 +1097,7 @@ export class Game {
       const lw = v.width / v.squeeze; // (the logical width drawn in, before the squeeze)
       g.setTransform(dpr * v.squeeze, 0, 0, dpr, dpr * (v.x + v.width / 2), dpr * (h / 2));
       const toScreen = (ndc) => ({ x: ndc.x * v.ndcX * (lw / 2), y: -ndc.y * (h / 2) });
-      if (guide) this.drawTrackGuide(g, guide, Math.min(lw, v.width / v.squeeze) / 2, h / 2);
+      if (guide) drawHeadGuide(g, guide, lw, h);
       // things in the world: through this eye's own camera (in stereo each eye sees them from its side, at their depth)
       eyeInverse.copy(v.camera.matrixWorld).invert();
       const project = (p) => {

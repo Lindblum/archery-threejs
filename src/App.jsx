@@ -8,10 +8,11 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Hud, { cardAct, useMenuKeys } from './Hud.jsx';
-import EyeWizard from './eye/EyeWizard.jsx';
+import EyeWizard, { headOutline } from './eye/EyeWizard.jsx';
+import { HeadGuide } from './eye/headGuide.js';
 import HeadWizard from './eye/HeadWizard.jsx';
-import { DEFAULT_SIGNS, loadHeadCalibration, saveHeadCalibration, viewOffset, viewportRect } from './eye/head.js';
-import { headCheck, headPlace, loadSeat, seatPlace } from './eye/position.js';
+import { loadHeadCalibration, saveHeadCalibration, viewportRect } from './eye/head.js';
+import { loadSeat, seatPlace } from './eye/position.js';
 import { displayModel, loadDisplay } from './eye/display.js';
 import { EyeTracker, allowCameras, cameraError, listCameras } from './eye/tracker.js';
 import { GazeFilter, predictGaze, usableCalibration } from './eye/calibration.js';
@@ -32,6 +33,7 @@ import {
   ALLOW_CAMERAS,
   EYE_SMOOTHING,
   HEAD_PARALLAX,
+  HEAD_SMOOTHING,
   GAME_FOV,
   HEAD_WINDOW,
   GYRO_SENSITIVITY,
@@ -73,6 +75,7 @@ const SLIDERS = {
   eyeSensitivity: EYE_SENSITIVITY,
   eyeSmoothing: EYE_SMOOTHING,
   headParallax: HEAD_PARALLAX,
+  headSmoothing: HEAD_SMOOTHING,
   headWindow: HEAD_WINDOW,
   gameFov: GAME_FOV,
   stereoDepth: STEREO_DEPTH,
@@ -286,6 +289,7 @@ export default function App() {
       eyeMode: settings.camera && !inXR ? settings.eyeMode : 'off', // (uncalibrated, it aims by the display's geometry)
       headMode: settings.camera && !inXR ? settings.headMode : 'off',
       headParallax: settings.headParallax,
+      headSmoothing: settings.headSmoothing,
       headWindow: settings.headWindow,
       gameFov: settings.gameFov,
       sightPins: settings.sightPins,
@@ -311,7 +315,7 @@ export default function App() {
   const anyWizard = wizard || headWizard;
   const [headCal, setHeadCal] = useState(null);
   useEffect(() => setHeadCal(loadHeadCalibration(settings.camera)), [settings.camera]);
-  // home is one place for both calibrations: your head position (Set Head Position, in either; the
+  // home is one place for both calibrations: your home position (Set Home Position, in either; the
   // head calibration's still spell sets it too), else the head calibration's own (from before)
   const headHome = useMemo(() => {
     const seat = anyWizard ? null : loadSeat(settings.camera);
@@ -366,41 +370,17 @@ export default function App() {
   }, [trackerOn, settings.camera, tracker]);
   useEffect(() => game.current?.setHeadSource(() => tracker.latest), [tracker]);
   useEffect(() => () => tracker.stop(), [tracker]);
-  // the camera tracking's guide (Game.js drawTrackGuide): with the head out of the picture, or near its
-  // edge, for a moment, the way back toward home: Head Tracking's home, else your head position, else
-  // the last Head Turning calibration's head, else the picture's middle (the direction by the head's
-  // calibrated axes, so it's the way you move)
+  // the head near the edge of the camera's picture, or out of it: its outline over the game (eye/headGuide.js)
   const guideOn = trackerOn && !anyWizard;
-  const guideCal = useRef(headCal);
-  guideCal.current = headCal;
   useEffect(() => {
-    let lastPlace = null;
-    let badSince = null;
-    const seat = loadSeat(settings.camera);
+    const guide = new HeadGuide();
     game.current?.setTrackGuide(() => {
       if (!guideOn || tracker.status !== 'on') return null;
-      const l = tracker.latest;
-      const now = performance.now();
-      const seen = Boolean(l?.face) && now - l.time < 500;
-      if (seen) lastPlace = headPlace(l.features);
-      const lost = !seen;
-      const edge = seen && headCheck(l)?.edge;
-      if (!lost && !edge) {
-        badSince = null;
-        return null;
-      }
-      badSince ??= now;
-      if (now - badSince < 300 || (lost && !l && !lastPlace)) return null;
-      if (!lastPlace) return { x: 0, y: 0, lost };
-      const middle = [0, 0, lastPlace[2]];
-      const home = game.current?.head.home ?? (seat ? seatPlace(seat, tracker.fov) : null) ?? calibration?.head?.mean ?? middle;
-      const signs = guideCal.current?.signs ?? DEFAULT_SIGNS;
-      let o = viewOffset(lastPlace, home, signs);
-      // (home itself near the edge, or no way off it: toward the picture's middle)
-      if (Math.hypot(o.x, o.y) < 2) o = viewOffset(lastPlace, middle, signs);
-      return { x: -o.x, y: -o.y, lost };
+      const { videoWidth: vw, videoHeight: vh } = tracker.video;
+      if (!vw || !vh) return null;
+      return guide.update(tracker.latest, performance.now(), (latest) => headOutline(latest, vw, vh, tracker.fov), vw / vh);
     });
-  }, [guideOn, tracker, settings.camera, calibration]);
+  }, [guideOn, tracker, settings.camera]);
 
   // where the face points, smoothed, for the game
   const smoothing = useRef(settings.eyeSmoothing);
@@ -755,6 +735,7 @@ export default function App() {
         <HeadWizard
           tracker={tracker}
           parallax={settings.headParallax}
+          smoothing={settings.headSmoothing}
           windowDistance={settings.headWindow}
           gameFov={settings.gameFov}
           mode={settings.headMode}

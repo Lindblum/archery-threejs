@@ -56,12 +56,14 @@ Results and top scores record the aim assists used.
   DualSense, Switch Pro, Joy-Cons. Rest bias is removed automatically.
 - **Camera**: the webcam for the features below. **Camera Tracking Calibration** is one panel for all of
   them: the camera's picture and a 3D map, then sections: **Camera Settings** (display size, camera place
-  and angle, fields of view, **Set Head Position** (R3), the home they share), **Head Tracking** (H),
+  and angle, fields of view, **Set Home Position** (R3), the home they share), **Head Tracking** (H),
   **Head Turning** (C), each with its finer settings and calibration.
 - **Head Turning**: the view turns toward where your face points; the arrow still flies where the bow
   points. A 5-dot calibration fits the head's facing (the eyes are ignored).
 - **Head Tracking**: **Move** (the game camera follows your head, × Motion Multiplier) or **Window** (the
-  browser acts as a window into the world, Window Depth placing it).
+  browser acts as a window into the world, Window Depth placing it), Tracking Smoothing steadying it.
+- Within 10% of the edge of the camera's picture, a dashed orange outline shows where your head is, clearer the
+  nearer the edge; out of the picture, it stays where it was, red.
 
 ## Files
 

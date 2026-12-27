@@ -479,7 +479,7 @@ kbd {
 /* the display's size and the camera's place on it: two fields to a row, the menu's look */
 .eye-display { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ui-gap); }
 /* a row of them, three to a row, each as wide (the last row's third cell is left blank): Display Width, Height,
-   Set Head Position; the camera's three; the eyes' two. One column when narrow. */
+   Set Home Position; the camera's three; the eyes' two. One column when narrow. */
 .eye-row { display: contents; }
 .eye-row > :first-child { grid-column: 1; } /* (each row starts a new line, a short row's cells left blank) */
 @media (max-width: 640px) {
@@ -516,7 +516,8 @@ kbd {
   overflow: hidden;
   border-radius: var(--ui-radius);
 }
-.eye-pane.keep-aspect { height: auto; aspect-ratio: 16 / 9; resize: horizontal; } /* (the camera's own, set from the video) */
+/* (the camera's own aspect, set from the video; the height only ever follows the width, though the corner resizes both ways: for its diagonal cursor, as the map's) */
+.eye-pane.keep-aspect { height: auto !important; aspect-ratio: 16 / 9; }
 .eye-preview,
 .eye-map { display: block; width: 100%; height: 100%; border-radius: var(--ui-radius); background: #000; }
 .eye-map { background: #05070d; border: 1px solid var(--ui-well-border); cursor: grab; touch-action: none; }

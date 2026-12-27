@@ -6,9 +6,9 @@
 
 import { depthScale, fovTangents } from './display.js';
 
-export const NEAREST = 35; // (nearer, or farther than FARTHEST, the tracker loses accuracy)
-export const FARTHEST = 95;
-const EDGE = 0.07; // the eyes within this share of the picture's edge: near its edge
+export const NEAREST = 30; // (nearer, or farther than FARTHEST, the tracker loses accuracy)
+export const FARTHEST = 120;
+const EDGE = 0.1; // the eyes (at the bottom, the chin) within this share of the picture's edge: near its edge
 
 const SEAT_KEY = 'archery.eyeSeat';
 
@@ -48,6 +48,13 @@ export function seatPlace(seat, fov, aspect = 16 / 9) {
   return [seat.place[0], seat.place[1], seat.place[2] * k];
 }
 
+/** How far from the camera (cm, whole) `camera`'s home is with Camera FoV `fov`, for Set Home Position: the player's place, else `home` (a head calibration's own); or null. */
+export function homeDistance(camera, fov, home = null) {
+  const seat = loadSeat(camera);
+  const at = seatPlace(seat, fov, seat?.outline?.aspect ? 1 / seat.outline.aspect : undefined) ?? home;
+  return at ? Math.round(-at[2]) : null;
+}
+
 /** Whether the face's `outline` sits in `seat`'s: its middle within 40% of the face's half-width, its size within 12%. */
 export function atSeat(outline, seat) {
   const s = seat?.outline;
@@ -58,15 +65,6 @@ export function atSeat(outline, seat) {
 }
 
 const ZONE_SLACK = 7;
-
-/**
- * The distances from the camera (cm) the head belongs between: the tracker's limits, narrowed to the
- * calibration's head `zone` (with zoneCheck's slack) where there is one: { near, far }.
- */
-export function headRange(zone) {
-  if (!zone) return { near: NEAREST, far: FARTHEST };
-  return { near: Math.max(NEAREST, -(zone.max[2] + ZONE_SLACK)), far: Math.min(FARTHEST, -(zone.min[2] - ZONE_SLACK)) };
-}
 
 /**
  * Where `head` ([x, y, z] cm) stands against a calibration's head `zone` ({ min, max }): null within it
@@ -90,6 +88,18 @@ export const headPlace = (features) => features.slice(11, 14);
 export const lastPlace = (model) => model?.head?.mean ?? null;
 
 /**
+ * How near the picture's edge the face in `latest` (a frame with one) is: 0, farther in than EDGE, rising
+ * to 1 at the edge itself. By the eyes, but at the bottom the chin: the face is lost there with the
+ * eyes still well inside.
+ */
+export function edgeNearness(latest) {
+  const o = latest.outline;
+  const chin = o ? o.y + (o.ry * Math.cos(o.angle ?? 0)) / (o.aspect ?? 9 / 16) : 0; // (ry's a share of the width)
+  const gap = Math.min(1 - chin, ...latest.points.flatMap((p) => [p.x, 1 - p.x, p.y, 1 - p.y]));
+  return Math.min(1, Math.max(0, 1 - gap / EDGE));
+}
+
+/**
  * Whether the head in `latest` (the tracker's frame) is within the tracker's limits: { ok, moves
  * ('closer' or 'back'), edge (the eyes near the picture's edge) }, or null with no face.
  */
@@ -97,9 +107,16 @@ export function headCheck(latest) {
   if (!latest?.face) return null;
   const d = -headPlace(latest.features)[2];
   const moves = d < NEAREST ? ['back'] : d > FARTHEST ? ['closer'] : [];
-  const edge = latest.points.some((p) => p.x < EDGE || p.x > 1 - EDGE || p.y < EDGE || p.y > 1 - EDGE);
+  const edge = edgeNearness(latest) > 0;
   return { ok: moves.length === 0 && !edge, moves, edge };
 }
+
+/**
+ * The head's colour ('r, g, b'), one for the camera's picture and the map beside it: red out of sight (`lost`) or
+ * out of range (`outside`: nearer than NEAREST or farther than FARTHEST), amber near
+ * the picture's edge (`edge`), else green.
+ */
+export const headColour = ({ lost, outside, edge }) => (lost || outside ? '255, 110, 96' : edge ? '255, 200, 90' : '79, 216, 168');
 
 /** "Move closer to the camera", …: the moves in words (null if none). */
 export function movesText(check) {

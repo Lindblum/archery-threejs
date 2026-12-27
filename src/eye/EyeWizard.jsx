@@ -11,9 +11,8 @@
 // shows at once in the live blue dot.
 // The map: a right drag (or the right stick) turns it, a left drag pans it, the wheel zooms.
 //
-// Before the dots, the player sits as they'll play: the camera's picture rings the face, green when
-// it's within the tracker's limits (position.js), else chevrons (nearer / farther) or an arrow (away
-// from the picture's edge), with words. Set Head Position, R3 or a right click on the picture sets where they sit as
+// Before the dots, the player sits as they'll play: the camera's picture draws the head, green when
+// it's within the tracker's limits (position.js), amber near the picture's edge, else red, with words. Set Home Position, R3 or a right click on the picture sets where they sit as
 // their place (position.js, per camera): a dashed oval marks it, solid when they're back in it (before
 // one's set, roughly where they sat for the last calibration). A reminder only: Start needs neither. While the dots run, a warning if the head leaves those limits.
 //
@@ -44,9 +43,8 @@ import {
   CAMERA_FOV,
 } from './display.js';
 import Icon from '../Icon.jsx';
-import { drawEdgeArrow } from './edgeArrow.js';
 import { offsetText, viewOffset } from './head.js';
-import { atSeat, headCheck, headPlace, lastPlace, loadSeat, movesText, placeInPicture, saveSeat, seatPlace, zoneCheck } from './position.js';
+import { atSeat, headCheck, headColour, headPlace, homeDistance, lastPlace, loadSeat, movesText, placeInPicture, saveSeat, seatPlace, zoneCheck } from './position.js';
 import { EYE_SENSITIVITY, EYE_SMOOTHING, GAME_FOV, splitLabel } from '../menu.js';
 
 const MOVE_S = 0.7; // the dot travelling to its next stop
@@ -86,7 +84,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
   const [phase, setPhase] = useState('intro'); // 'intro' | 'points' | 'result'
   const [face, setFace] = useState(false);
   // the head against where it should be: { ready (in place a moment), text (which way to move) }
-  const [place, setPlace] = useState({ ready: false, text: null, distance: null });
+  const [place, setPlace] = useState({ ready: false, text: null });
   const placeRef = useRef(place);
   const [, setStatus] = useState(tracker.status); // (drawn again as the camera starts, or fails)
   useEffect(() => tracker.subscribe((what) => what === 'status' && setStatus(tracker.status)), [tracker]);
@@ -120,6 +118,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
     if (!seat) return;
     playTick();
     seatRef.current = { camera: tracker.deviceId, seat };
+    setPlace({ ...placeRef.current }); // (drawn again: home's distance)
   };
   actions.current = { start, use, cancel, setSeat, phase, face, result, ready: place.ready, mine: open === 'aim' };
   const previousRef = useRef(previous);
@@ -272,18 +271,16 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
       if (check?.ok) inPlaceSince ??= now;
       else inPlaceSince = null;
       const ready = a.phase !== 'points' && inPlaceSince != null && now - inPlaceSince > 500;
-      // (in range: where the head is from your head position, as Calibrate Head Tracking says it)
+      // (in range: where the head is from your home position, as Calibrate Head Tracking says it)
       const from = check?.ok && seat?.place ? `Head: ${offsetText(viewOffset(headPlace(latest.features), seat.place, undefined, cameraTurn(displayRef.current)))}` : null;
       const text = !check
         ? null
         : a.phase === 'points'
           ? check.ok ? null : `${movesText(check)}: Head Turning can't track you well there`
           : movesText(check) ?? (zone ? `Ready (${zone.toLowerCase()} for your last calibration)` : from);
-      // (how far the face is, as the tracker makes it, for Camera Field of View's label)
-      const distance = latest?.face ? Math.round(-headPlace(latest.features)[2]) : null;
       const head = a.phase === 'points' ? null : from; // (after the intro too, as the head page shows it)
-      if (ready !== placeRef.current.ready || text !== placeRef.current.text || distance !== placeRef.current.distance || head !== placeRef.current.head) {
-        placeRef.current = { ready, text, distance, head };
+      if (ready !== placeRef.current.ready || text !== placeRef.current.text || head !== placeRef.current.head) {
+        placeRef.current = { ready, text, head };
         setPlace(placeRef.current);
       }
       const c = canvas.current;
@@ -299,7 +296,8 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
       const model = a.result ?? (usableCalibration(previousRef.current) ? previousRef.current : null);
       const gazeAt = drawGaze(gazeCanvas.current, a.phase === 'points' ? null : latest, model ?? displayModel(displayRef.current), !model, filter, smoothing);
       if (a.phase !== 'points') {
-        drawPreview(preview.current, tracker, latest, { sat, check, zone, fov: displayRef.current.fov }); // (before the dots and on the result)
+        const rgb = headColour({ lost: !seen, outside: check?.moves.length, edge: check?.edge }); // (the picture's and the map's)
+        drawPreview(preview.current, tracker, latest, { sat, rgb, fov: displayRef.current.fov }); // (before the dots and on the result)
         // (the camera's picture keeps its aspect; the map's view of it too)
         const v = tracker.video;
         const aspect = v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
@@ -310,6 +308,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
         }
         drawAwarenessMap(map.current, latest, model, displayRef.current, mapView.current, drag.current?.hit ?? hover.current, {
           gazeAt,
+          rgb,
           aspect,
           // (the head's rest position at its distance now; else where the head was for the last calibration)
           rest: seat ? { place: seatPlace(seat, displayRef.current.fov, aspect) } : prev?.head ? { place: prev.head.mean, last: true } : null,
@@ -412,7 +411,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
               e.preventDefault();
               setSeat();
             }}
-            title="Right click (or R3): set where you sit now as your place"
+            title="Right click (or R3): set where you sit now as your home position"
           />
           </Pane>
           <Pane id="map">
@@ -443,7 +442,7 @@ export default function EyeWizard({ tracker, smoothing, turnSpeed, gameFov = GAM
           </p>
           <div className="cal-sections">
             <Section id="camera" open={open} onOpen={onOpen} icon="camera" label="Camera Settings" title="The display, the camera's place and turn on it, and the fields of view: shared by every camera feature">
-              <CameraSettings display={display} setDisplay={setDisplay} canSetHead={face} onSetHead={setSeat} distance={place.distance} gameFov={gameFov} headMode={headMode} onSetting={onSetting} />
+              <CameraSettings display={display} setDisplay={setDisplay} canSetHead={face} onSetHead={setSeat} home={homeDistance(tracker.deviceId, display.fov)} gameFov={gameFov} headMode={headMode} onSetting={onSetting} />
             </Section>
             <Section id="head" open={open} onOpen={onOpen} icon="headOn" label="Head Tracking" title="The in-game camera follows your head: its mode, settings and calibration" />
             <Section id="aim" open={open} onOpen={onOpen} icon="eyeOn" label="Head Turning" value={phase === 'result' ? quality : previous ? 'Calibrated' : 'Not Yet'} title="The view turns toward where your face points: its settings and calibration">
@@ -651,8 +650,8 @@ export function Pane({ id, keepAspect = false, children }) {
       if (saved?.h && !keepAspect) el.style.height = saved.h;
     } catch {}
     // (a drag of the corner sets the inline size: kept. Keeping its aspect (the camera's, in
-    // data-aspect, the CSS's aspect-ratio), the drag only sets the width (resize: horizontal), the
-    // height following it)
+    // data-aspect, the CSS's aspect-ratio), only the drag's width counts, the height
+    // following it)
     const watch = new ResizeObserver(() => {
       if (keepAspect && el.style.height) el.style.height = '';
       if (el.style.width || el.style.height) localStorage.setItem(key, JSON.stringify({ w: el.style.width, h: el.style.height }));
@@ -693,26 +692,13 @@ export function drawPreview(c, tracker, latest, guide) {
   g.drawImage(v, ox, oy, dw, dh);
   const seen = latest?.face ? latest : null;
   if (seen) lastSeen.set(c, seen);
-  const spot = guide ? drawPlaceGuide(g, guide, seen ?? lastSeen.get(c) ?? null, !seen, v.videoWidth, v.videoHeight, ox, oy, dw, dh) : null;
+  if (guide) drawPlaceGuide(g, guide, seen ?? lastSeen.get(c) ?? null, guide.lost ?? !seen, v.videoWidth, v.videoHeight, ox, oy, dw, dh);
   g.restore();
-  // out of sight, or near the picture's edge: "Move head", at the edge it went toward, as the game shows it
-  if (spot && (spot.lost || spot.edge)) {
-    // (the way from the head to your place, else the picture's middle; the picture's drawn mirrored)
-    let dx = -(spot.to[0] - spot.at[0]);
-    let dy = spot.to[1] - spot.at[1];
-    if (Math.hypot(dx, dy) < 0.04 * dw) dx = dy = 0;
-    const r = devicePixelRatio;
-    g.save();
-    g.translate(c.width / 2, c.height / 2);
-    g.scale(r, r);
-    drawEdgeArrow(g, c.width / 2 / r, c.height / 2 / r, dx, dy);
-    g.restore();
-  }
 }
 
 /**
  * The head's outline in the camera's picture (shares of it: u across the raw picture, v down) for
- * `latest` (a frame with a face), as the picture draws it: for Set Head Position's dashed outline.
+ * `latest` (a frame with a face), as the picture draws it: for Set Home Position's dashed outline.
  */
 export function headOutline(latest, vw, vh, fov) {
   if (!latest?.face || !vw || !vh) return null;
@@ -760,15 +746,15 @@ function headProjector(latest, vw, vh, fov, ox, oy, dw, dh) {
 }
 
 /**
- * On the camera's picture (drawn mirrored, as `g` stands): a dashed oval at your head position (or,
+ * On the camera's picture (drawn mirrored, as `g` stands): a dashed oval at your home position (or,
  * before one's set, roughly where the head was for the last calibration), solid when you're in it; the
  * head as the map draws it (three rings and its outline), green within the tracker's limits and the last
- * calibration's zone, red outside them, amber near the picture's edge; and an arrow toward the picture's middle when the eyes are near its edge.
+ * calibration's zone, red outside them, amber near the picture's edge.
  */
 // the face's landmarks against the head (cm): half the forehead-to-chin height (FACE_AT: headModel.js)
 const FACE_HALF = 8.5;
 
-function drawPlaceGuide(g, { sat, check, zone, fov }, latest, lost, vw, vh, ox, oy, dw, dh) {
+function drawPlaceGuide(g, { sat, rgb, fov }, latest, lost, vw, vh, ox, oy, dw, dh) {
   const oval = (place) => {
     const t = placeInPicture(place, vw, vh, fov);
     return { cx: ox + t.u * dw, cy: oy + t.v * dh, rx: t.ru * dw, ry: t.rv * dh };
@@ -778,8 +764,6 @@ function drawPlaceGuide(g, { sat, check, zone, fov }, latest, lost, vw, vh, ox, 
     g.ellipse(cx, cy, rx, ry, angle, 0, Math.PI * 2);
     g.stroke();
   };
-  // where "Move head" points: your place's middle, else the picture's
-  let to = [ox + dw / 2, oy + dh / 2];
   if (sat) {
     // your place (the head's outline, as set; a place set before that, its face's oval) or the last
     // calibration's (roughly, by its head's place)
@@ -793,22 +777,16 @@ function drawPlaceGuide(g, { sat, check, zone, fov }, latest, lost, vw, vh, ox, 
       pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
       g.closePath();
       g.stroke();
-      to = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
     } else {
       const shape = o ? { cx: ox + o.x * dw, cy: oy + o.y * dh, rx: o.rx * dw * 1.08, ry: o.ry * dw * 1.08, angle: o.angle } : oval(sat.place);
       ellipse(shape);
-      to = [shape.cx, shape.cy];
     }
     g.setLineDash([]);
   }
-  if (!latest || (!check && !lost)) return null;
+  if (!latest) return;
   // the head as the map draws it: three rings, turned by its pose, about the face's middle, sized to
-  // the face; the front one bold, green within the limits and the last calibration's zone, else
-  // amber. Out of sight: where it was last seen, grey and dotted.
-  const { cx, cy, S, at } = headProjector(latest, vw, vh, fov, ox, oy, dw, dh);
-  // (red out of range: too near or far, or out of the last calibration's zone; amber near the edge)
-  const colour = lost ? '255, 110, 96' : check.moves.length || zone ? '255, 110, 96' : check.edge ? '255, 200, 90' : '79, 216, 168';
+  // the face; the front one bold, in the map's own colour (`rgb`). Out of sight: where it was last seen, dotted.
+  const { at } = headProjector(latest, vw, vh, fov, ox, oy, dw, dh);
   // (the same head as the maps draw: headModel.js)
-  drawHeadModel(g, at, { rgb: colour, lost, open: lost ? undefined : latest.open, mouth: lost ? undefined : latest.mouth, parts: latest.parts, px: 1.5 * devicePixelRatio });
-  return { at: [cx, cy], to, lost, edge: Boolean(!lost && check?.edge) };
+  drawHeadModel(g, at, { rgb, lost, open: lost ? undefined : latest.open, mouth: lost ? undefined : latest.mouth, parts: latest.parts, px: 1.5 * devicePixelRatio });
 }

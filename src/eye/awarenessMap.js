@@ -5,7 +5,7 @@
 //     its edges dragged to resize it; and the browser's rectangle on it, dragged to where it sits;
 //   - the camera: a small box, and its view as a frustum; dragged, it moves on the display;
 //   - the head: an oval (three rings) at its place, turned by its pose; and, once calibrated, the
-//     zone it was in while calibrating, a dashed box (the head drawn amber when well out of it);
+//     zone it was in while calibrating, a dashed box;
 //   - the eyes: an oval each (as the camera's picture draws them); the nose, a cone the way the face points, and a sight line
 //     from its tip to where Head Turning aims, at its place in the browser's rectangle (before any aim, where the face's ray
 //     meets the display's plane), marked.
@@ -14,11 +14,11 @@
 
 import { gazeRay } from './calibration.js';
 import { cameraTurn, displayEdges, displayModel, displayPlane, fitAspect, fovTangents, screenAspect } from './display.js';
-import { headCheck, headPlace, headRange, zoneCheck } from './position.js';
+import { FARTHEST, NEAREST, headCheck, headPlace } from './position.js';
 import { browserLabel, offsetText, setBrowserPlace, viewOffset, viewportRect } from './head.js';
 import { HEAD, drawHeadModel, noseTip } from './headModel.js';
 
-export { EYE_AT, EYE_COLOUR, EYE_R, EYE_RY, HEAD, NOSE, headEnvelope } from './headModel.js';
+export { EYE_AT, EYE_R, EYE_RY, HEAD, NOSE, headEnvelope } from './headModel.js';
 
 const NO_HEAD = [0, -12, -60]; // (where a head would be, when none is seen)
 const DIST = 170; // how far the view stands from its target (cm)
@@ -211,12 +211,13 @@ export function dragDisplay(display, hit, d) {
 /**
  * Draws the map onto `canvas` (sized to its box). `latest`: the tracker's last frame ({ face,
  * features }); `model`: a calibration or null; `display`: the display (display.js); `view`: { yaw,
- * pitch, zoom, target }; `hover`: what the pointer is on (as mapHit gives), lit.
+ * pitch, zoom, target }; `hover`: what the pointer is on (as mapHit gives), lit; `rgb`: the head's
+ * colour (position.js's headColour, the camera's picture's too).
  */
 // (each map's last frame with a face: the head stays there, dotted, while it's out of sight)
 const lastSeen = new WeakMap();
 
-export function drawAwarenessMap(canvas, latest, model, display, view, hover = null, { gazeAt = null, aspect = 16 / 9, rest = null } = {}) {
+export function drawAwarenessMap(canvas, latest, model, display, view, hover = null, { gazeAt = null, aspect = 16 / 9, rest = null, rgb } = {}) {
   if (!canvas) return;
   if (latest?.face) lastSeen.set(canvas, latest);
   const lost = !latest?.face && lastSeen.has(canvas);
@@ -290,9 +291,8 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
 
   // the camera: a small box at the origin, and its view
   const { tx, ty } = fovTangents(display.fov, aspect);
-  // its near and far planes: the range the head belongs in (the tracker's limits, narrowed to the
-  // calibration's zone), green as the head is when in it
-  const range = headRange(model?.head);
+  // its near and far planes: the range the head belongs in (the tracker's limits), green as the head is when in it
+  const range = { near: NEAREST, far: FARTHEST };
   const at = (depth) => [[-tx, ty], [tx, ty], [tx, -ty], [-tx, -ty]].map(([x, y]) => [x * depth, y * depth, -depth]);
   const near = at(range.near);
   const far = at(range.far);
@@ -308,11 +308,11 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
   line([[-b, b, 0], [b, b, 0], [b, -b, 0], [-b, -b, 0]], hover?.camera ? '#fff' : '#ffc85a', hover?.camera ? 3 : 2, true);
   label([b, b, 0], 'Camera', 'rgba(255, 200, 90, 0.9)');
 
-  // where the head was while calibrating: a box (a little padded), the head drawn amber when well out of it
+  // where the head was while calibrating: a box (a little padded)
   const zone = model?.head;
-  // out of range: past the tracker's limits, or out of the calibration's zone
+  // out of range: past the tracker's limits
   const limits = headCheck(latest);
-  let outside = limits?.moves.length ? (limits.moves[0] === 'back' ? 'Too close' : 'Too far') : null;
+  const outside = limits?.moves.length ? (limits.moves[0] === 'back' ? 'Too close' : 'Too far') : null;
   if (zone) {
     const lo = zone.min.map((v) => v - 2);
     const hi = zone.max.map((v) => v + 2);
@@ -320,12 +320,9 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
     const colour = 'rgba(157, 123, 255, 0.4)';
     for (const [a, b] of [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]) line([c(a), c(b)], colour, 1, false, [4, 4]);
     label(c(7), 'Calibrated head zone', 'rgba(190, 170, 255, 0.75)');
-    outside ??= ray ? zoneCheck(head, zone) : null;
   }
-  // (green in range, red out of it)
-  const headRGB = lost || outside ? '255, 110, 96' : '79, 216, 168';
 
-  // the head's rest position (Set Head Position; else the last calibration's): a dotted grey oval, the
+  // the head's rest position (Set Home Position; else the last calibration's): a dotted grey oval, the
   // head's size, facing the camera, at its distance
   if (rest?.place) {
     line(ring(rest.place, [1, 0, 0], [0, 1, 0], HEAD[0], HEAD[1]), 'rgba(232, 236, 242, 0.6)', 1.4, true, [1.5, 4]);
@@ -351,8 +348,8 @@ export function drawAwarenessMap(canvas, latest, model, display, view, hover = n
   const az = [R[6], R[7], R[8]];
   const toWorld = (l) => head.map((v, k) => v + ax[k] * l[0] + ay[k] * l[1] + az[k] * l[2]);
   // (the same head as the camera's picture draws: headModel.js)
-  drawHeadModel(g, (l) => P(toWorld(l)), { rgb: headRGB, lost, open: latest?.open, mouth: latest?.mouth, parts: latest?.parts, px: r });
-  // (in range: where it is from your head position, as Head Tracking's map says it)
+  drawHeadModel(g, (l) => P(toWorld(l)), { rgb, lost, open: latest?.open, mouth: latest?.mouth, parts: latest?.parts, px: r });
+  // (in range: where it is from your home position, as Head Tracking's map says it)
   const from = !lost && !outside && rest?.place && latest?.features ? viewOffset(headPlace(latest.features), rest.place, undefined, F.turn) : null;
   if (from) line([rest.place, headPlace(latest.features)], 'rgba(232, 236, 242, 0.55)', 1.4, false, [5, 5]);
   label(

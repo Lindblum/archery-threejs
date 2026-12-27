@@ -3,8 +3,7 @@
 // along -z, y up, x to the player's left):
 //   - the display and the camera, as Calibrate Head Turning describes them (display.js);
 //   - home: a dotted oval where the head rests; the head's range, green and dotted in the webcam's
-//     view (as Head Turning's map), from home less the lean in to home plus the lean out (the reach
-//     calibrated, else the usual), within the tracker's limits;
+//     view (as Head Turning's map): the tracker's limits (position.js);
 //   - the head: three rings turned by its pose, its eyes, a line from home to it, its offset in words;
 //   - during a lean, an arrow from home the way to lean (by the tracker's usual axes);
 //   - the webcam's view (amber, dotted), and the game camera (a blue dot): where Head Tracking puts it
@@ -52,12 +51,14 @@ export function fromView(home, o, signs = DEFAULT_SIGNS, turn = null) {
 
 export { offsetText };
 
+
 /**
  * Draws the map onto `canvas`. `place`: the head's steadied place (or null); `rotation`: its pose (9
- * numbers, tracker.js); `home`; `signs`, `reach` (head.js's calibration, either may be null);
+ * numbers, tracker.js); `home`; `signs` (head.js's calibration; may be null);
+ * `rgb`: the head's colour (position.js's headColour); `lost`, out of sight; `outside`: 'close', 'far' or null;
  * `lean`: { axis, dir } the way being asked for, or null; `offset`: the head's view offset.
  */
-export function drawHeadMap(canvas, { place, open, mouth, parts, lost = false, outside = false, rotation, home, signs, reach, lean, offset, display, view, aspect = 16 / 9, game = null, hover = null }) {
+export function drawHeadMap(canvas, { place, open, mouth, parts, rgb, lost = false, outside = null, rotation, home, signs, lean, offset, display, view, aspect = 16 / 9, game = null, hover = null }) {
   if (!canvas) return;
   const r = devicePixelRatio;
   const w = (canvas.width = Math.round(canvas.clientWidth * r));
@@ -138,18 +139,8 @@ export function drawHeadMap(canvas, { place, open, mouth, parts, lost = false, o
   const b = 1.6;
   line([[-b, b, 0], [b, b, 0], [b, -b, 0], [-b, -b, 0]], hover?.camera ? '#fff' : '#ffc85a', hover?.camera ? 3 : 2, true);
   label([b, b, 0], 'Camera', 'rgba(255, 200, 90, 0.9)');
-  // the head's range: home's distance less the lean in, to it plus the lean out (calibrated, else the
-  // usual), kept within the tracker's limits; green, as the head is when in it, red out of it
-  let range = { near: NEAREST, far: FARTHEST };
-  if (home) {
-    const rc = reach ?? { in: 15, out: 15 };
-    const a = -fromView(home, { x: 0, y: 0, z: -rc.in }, signs)[2];
-    const z = -fromView(home, { x: 0, y: 0, z: rc.out }, signs)[2];
-    range = { near: Math.max(NEAREST, Math.min(a, z)), far: Math.min(FARTHEST, Math.max(a, z)) };
-  }
-  const depth = place ? -place[2] : null;
-  const tooNear = outside === 'close' || (depth != null && depth < range.near);
-  const tooFar = outside === 'far' || (depth != null && depth > range.far);
+  // the head's range, the tracker's limits: green, as the head is when in it, red out of it
+  const range = { near: NEAREST, far: FARTHEST };
   // the webcam's view, out to the far end of the head's range
   {
     const { tx, ty } = fovTangents(display.fov, aspect);
@@ -225,15 +216,13 @@ export function drawHeadMap(canvas, { place, open, mouth, parts, lost = false, o
   const ay = [R[3], R[4], R[5]];
   const az = [R[6], R[7], R[8]];
   const toWorld = (l) => place.map((v, k) => v + ax[k] * l[0] + ay[k] * l[1] + az[k] * l[2]);
-  // (red out of frame, or past the tracker's limits; out of frame, dotted where it was last seen)
-  const rgb = lost || tooNear || tooFar ? '255, 110, 96' : '79, 216, 168';
   // (the same head as the camera's picture draws: headModel.js)
   drawHeadModel(g, (l) => P(toWorld(l)), { rgb, lost, open, mouth, parts, px: r });
   const tag = toWorld([HEAD[0], HEAD[1] * 0.6, 0]);
   if (lost) label(tag, 'Head: out of frame', 'rgba(255, 110, 96, 0.9)');
-  else if (tooNear || tooFar) {
+  else if (outside) {
     if (home) line([home, place], 'rgba(232, 236, 242, 0.55)', 1.4, false, [5, 5]);
-    label(tag, `Head: ${tooNear ? 'too close' : 'too far'}`, 'rgba(255, 110, 96, 0.9)');
+    label(tag, `Head: too ${outside}`, 'rgba(255, 110, 96, 0.9)');
   } else if (home) {
     line([home, place], 'rgba(232, 236, 242, 0.55)', 1.4, false, [5, 5]); // (from home)
     if (offset) label(toWorld([HEAD[0], HEAD[1] * 0.6, 0]), `Head: ${offsetText(offset)}`, '#9cc6ff');

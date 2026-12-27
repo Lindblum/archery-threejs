@@ -7,20 +7,26 @@
 // frame's would (Game.js: applyHead).
 //
 // Calibrate Head Tracking (HeadWizard.jsx) finds home, which way the tracker's axes really go (the
-// signs: a lean left must read as left) and how far the player leans each way (the reach: offsets
-// past it a little are cut, the tracker's outliers with them). Kept per camera.
+// signs: a lean left must read as left) and how far the player leans each way (the reach, told in the
+// result; it doesn't limit the camera). Kept per camera.
 //
 // The tracker's space (position.js): x to the player's left, y up, z toward the player (negative).
 
-import { headPlace } from './position.js';
+import { FARTHEST, NEAREST, headPlace } from './position.js';
 
 // (a face lost, out of the picture: its last place is held till it's back)
 // the tracker's jitter (a few mm, more in depth) let through only past this much, so a still head
 // holds the view still; twice as much with the bow drawn, where the aim shows the least shake
 const BACKLASH = { x: 0.5, y: 0.5, z: 1.2 }; // cm
 const GLIDE_S = 0.035; // the 30 Hz camera's steps glided over at the game's frame rate
-const REACH = 60; // cm: the most the head is taken to move across or up (uncalibrated)
-const OVER = 1.3; // a calibrated reach let past by this much
+// Tracking Smoothing (0..0.95; 0: only the steadying above and the filters' own): a median of more
+// frames (single bad ones thrown out), the filters' cut-offs lowered, at rest and as speed loosens
+// them (the jitter itself reads as speed), and a longer glide
+const MEDIAN_MORE = 2; // frames either side, at most
+const GLIDE_MORE_S = 0.1;
+const MIN_CUTOFF = 0.5; // Hz
+const BETA = 0.06;
+const REACH = 60; // cm: the most the head is taken to move across or up
 
 const CAL_KEY = 'archery.headCalibration';
 /** The tracker's axes as the view's, before any calibration: x to the player's left, z toward them. */
@@ -64,7 +70,7 @@ export function offsetText(o) {
 
 /** The 1€ filter (Casiez et al.): steady when still, quick when moving. */
 class OneEuro {
-  constructor(minCutoff = 0.5, beta = 0.06, dCutoff = 1) {
+  constructor(minCutoff = MIN_CUTOFF, beta = BETA, dCutoff = 1) {
     Object.assign(this, { minCutoff, beta, dCutoff });
     this.reset();
   }
@@ -100,6 +106,8 @@ export class HeadWindow {
   constructor() {
     this.filters = [new OneEuro(), new OneEuro(), new OneEuro()];
     this.cal = null;
+    this.smoothing = 0;
+    this.recent = []; // (the last raw places, for the median)
     this.turn = null; // (the camera's turn against the display: display.js's cameraTurn)
     this.reset();
   }
@@ -108,6 +116,26 @@ export class HeadWindow {
   setCalibration(cal) {
     this.cal = cal;
     this.reset();
+  }
+
+  /** Tracking Smoothing: `s`, 0..0.95. */
+  setSmoothing(s) {
+    this.smoothing = s;
+    for (const f of this.filters) {
+      f.minCutoff = MIN_CUTOFF * (1 - 0.6 * s);
+      f.beta = BETA * (1 - s);
+    }
+  }
+
+  /** `raw` ([x, y, z] cm) at `t` (s), steadied. */
+  steady(raw, t) {
+    this.recent.push(raw);
+    const n = 1 + 2 * Math.round(this.smoothing * MEDIAN_MORE);
+    while (this.recent.length > n) this.recent.shift();
+    return raw.map((_, i) => {
+      const v = this.recent.map((p) => p[i]).sort((a, b) => a - b);
+      return this.filters[i].filter(v[(v.length - 1) >> 1], t);
+    });
   }
 
   /** Forgets the home and the head (Head Tracking turned off: on again, the head's place then is home). */
@@ -119,6 +147,7 @@ export class HeadWindow {
     this.lastTime = -1;
     this.shown = { x: 0, y: 0, z: 0 };
     this.held = { x: 0, y: 0, z: 0 }; // (the target past the backlash)
+    this.recent = [];
     this.filters.forEach((f) => f.reset());
   }
 
@@ -138,7 +167,7 @@ export class HeadWindow {
       const t = latest.time / 1000;
       const raw = headPlace(latest.features);
       if (raw.every(Number.isFinite) && raw[2] < -5) {
-        this.place = raw.map((v, i) => this.filters[i].filter(v, t));
+        this.place = this.steady(raw, t);
         this.seenAt = now;
         if (!this.home || this.wantHome) {
           this.home = !this.wantHome && this.cal?.home ? [...this.cal.home] : [...this.place];
@@ -155,14 +184,10 @@ export class HeadWindow {
     if (this.place) {
       const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
       const o = viewOffset(this.place, this.home, this.cal?.signs, this.turn);
-      const r = this.cal?.reach;
-      target = r
-        ? {
-            x: clamp(o.x, -OVER * r.left, OVER * r.right),
-            y: clamp(o.y, -OVER * r.down, OVER * r.up),
-            z: clamp(o.z, -Math.min(0.7 * d, OVER * r.in), Math.min(d, OVER * r.out)),
-          }
-        : { x: clamp(o.x, -REACH, REACH), y: clamp(o.y, -REACH, REACH), z: clamp(o.z, -0.7 * d, d) };
+      // (in and back: over the tracker's whole range, and never up to the screen itself)
+      const near = Math.max(-0.7 * d, Math.min(0, NEAREST - d));
+      const far = Math.max(0, FARTHEST - d);
+      target = { x: clamp(o.x, -REACH, REACH), y: clamp(o.y, -REACH, REACH), z: clamp(o.z, near, far) };
     }
     const held = this.held;
     for (const k of ['x', 'y', 'z']) {
@@ -170,7 +195,7 @@ export class HeadWindow {
       if (target[k] - held[k] > b) held[k] = target[k] - b;
       else if (held[k] - target[k] > b) held[k] = target[k] + b;
     }
-    const a = 1 - Math.exp(-dt / GLIDE_S);
+    const a = 1 - Math.exp(-dt / (GLIDE_S + GLIDE_MORE_S * this.smoothing));
     const s = this.shown;
     s.x += (held.x - s.x) * a;
     s.y += (held.y - s.y) * a;

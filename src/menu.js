@@ -109,6 +109,8 @@ export const EYE_SENSITIVITY = Object.freeze({ min: 0.05, max: 2, step: 0.05, de
 export const EYE_SMOOTHING = Object.freeze({ min: 0, max: 0.95, step: 0.05, default: 0.5 });
 /** Controls → Motion Multiplier: how far the camera moves for the head's move (1: as far). */
 export const HEAD_PARALLAX = Object.freeze({ min: 0.25, max: 5, step: 0.25, default: 2 });
+/** Tracking Smoothing (Camera Tracking Calibration): how much the head's place is steadied (more: steadier, slower to follow). */
+export const HEAD_SMOOTHING = Object.freeze({ min: 0, max: 0.95, step: 0.05, default: 0.25 });
 /** Controls → Head Tracking: off; Move (the camera follows the head); Window (the screen as a real window). */
 export const HEAD_MODES = ['off', 'move', 'window'];
 const HEAD_LABELS = { off: 'Off', move: 'Move', window: 'Window' };

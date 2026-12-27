@@ -7,7 +7,6 @@
 export const EYE_AT = [[-3.2, 3.2, 4], [3.2, 3.2, 4]];
 export const EYE_R = 1.2; // (half the eye's width)
 export const EYE_RY = EYE_R * 0.4; // (half its height: an open eye's oval, as the camera's picture draws it)
-export const EYE_COLOUR = '#4fd8a8';
 // the nose (the head's own axes, cm): a cone from its base, inside the face, to its tip, along the head's forward
 // (where MediaPipe's face model has it: its tip about 3.4 cm below the head's origin and 6 cm in front)
 export const NOSE = { base: [0, -3.4, 3.6], tip: [0, -3.4, 6], r: 1.5 };
@@ -111,7 +110,7 @@ const OPEN = 0.3; // the lids' usual gap, a share of the eye's width (the tracke
 
 /**
  * Draws the head on `g` through `project` (the head's own [x, y, z] cm → [x, y] on the canvas, or
- * null). `rgb`: the head's colour ('r, g, b'); `lost`: out of frame (dotted, the eyes red); `open`:
+ * null). `rgb`: the head's colour ('r, g, b'), its eyes, nose and mouth's too; `lost`: out of frame (dotted); `open`:
  * the lids' gap (the tracker's), or undefined for open; `px`: line widths' scale (the canvas's pixels).
  */
 export function drawHeadModel(g, project, { rgb, lost = false, open, mouth, parts: raw, px = 1 }) {
@@ -174,7 +173,7 @@ export function drawHeadModel(g, project, { rgb, lost = false, open, mouth, part
   surface(ring(O, 0, 1, H[0], H[1]), `rgba(${rgb}, 0.9)`, 1.5);
   const outline = headEnvelope(project, O, H);
   if (outline) stroke(outline, `rgba(${rgb}, 0.7)`, 1.2);
-  const feature = lost ? 'rgba(255, 110, 96, 0.6)' : EYE_COLOUR;
+  const feature = `rgba(${rgb}, ${lost ? 0.6 : 1})`; // (the head's own colour: red with it, out of range)
   // (a part measured: an oval through its two corners, as tall as the gap between the other two)
   const measured = (corners, gap, least, n) => {
     const u = sub(corners[1], corners[0]);
@@ -196,7 +195,7 @@ export function drawHeadModel(g, project, { rgb, lost = false, open, mouth, part
   const cone = noseCone(parts);
   const rim = ring(cone.base, 0, 1, NOSE.r, NOSE.r, 16);
   const tip = project(cone.tip);
-  const faint = lost ? 'rgba(255, 110, 96, 0.4)' : 'rgba(79, 216, 168, 0.45)'; // (as faint and thin as the head's side rings)
+  const faint = `rgba(${rgb}, ${lost ? 0.4 : 0.45})`; // (as faint and thin as the head's side rings)
   stroke(rim, faint, 1);
   for (let k = 0; k < rim.length; k += 4) stroke([rim[k], tip], faint, 1, false);
   g.setLineDash([]);

@@ -444,6 +444,8 @@ export default function Hud({ panels, onSelect, error, sbs, resizable }) {
   const wasOpen = useRef(false);
   useEffect(() => {
     if (panels[0].open && !wasOpen.current) panel.current?.querySelector('button.collapse')?.focus({ focusVisible: true });
+    // (closed: the keys are the game's again, nothing in the panel left lit)
+    else if (!panels[0].open && wasOpen.current && document.activeElement?.closest('.hud')) document.activeElement.blur();
     wasOpen.current = panels[0].open;
   }, [panels[0].open]);
   // (by the panel's id: those that can be resized)
