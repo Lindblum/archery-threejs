@@ -10,7 +10,8 @@
 // aiming settings (the mouse's, the gyro's, the eyes') are disabled: the bow is aimed by hand.
 
 import { ABOUT_LINKS, aboutRows } from './about.js';
-import { INPUT_NAMES, controlsGuide } from './controlsGuide.js';
+import { controlsGuide } from './controlsGuide.js';
+import { THEMES, themeLabel, themeOptions } from './theme.js';
 import { controlsFor } from './controls.js';
 import { COURSES, PRACTICE, courseById } from './game/course.js';
 import { SKIES, skyById } from './game/skies.js';
@@ -213,7 +214,7 @@ export function menuItems(state, env) {
     // (each course's best round on this device, and a button to forget them)
     ...(env.topScores ? [group('scores', 'Top Scores', 'trophy', [{ id: 'topScores', well: env.topScores }, 'clearBoard'])] : []),
     {
-      ...group('controls', `Controls: ${INPUT_NAMES[input]}`, 'controls', [
+      ...group('controls', 'Controls', 'controls', [
         'gamepad',
         'aimSensitivity',
         'invertY',
@@ -226,7 +227,7 @@ export function menuItems(state, env) {
         'eyeMode',
       ]),
     },
-    group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'gameFov', 'vsync', 'xrResolution']),
+    group('display', 'Display', 'display', ['theme', 'view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'gameFov', 'vsync', 'xrResolution']),
     group('accessibility', 'Accessibility', 'accessibility', ['handedness', 'turning', 'movement', 'sightPins', 'arrowPath', 'bowSway', 'volume', 'vibration', 'textSize', 'controllerGuide']),
     // (read-only; its text can be selected, to copy the version)
     group('about', 'About', 'about', [{ id: 'about:well', well: aboutRows(MENU_TITLE), links: ABOUT_LINKS, selectable: true }]),
@@ -413,6 +414,13 @@ function settingsById(state, env) {
     },
     // --- Display ---
     {
+      id: 'theme', // (state.theme: the one shown, the system's light or dark until one's chosen)
+      label: `Theme: ${themeLabel(state.theme)}`,
+      icon: 'theme',
+      title: "The menus' colours (until you choose, your system's light or dark)",
+      dropdown: dropdown(state, 'theme', themeOptions(), state.theme),
+    },
+    {
       id: 'view',
       label: `View Mode: ${VIEW_LABELS[state.view]}`,
       icon: VIEW_ICONS[state.view],
@@ -588,7 +596,7 @@ function labelSets(env) {
         for (const gyroMode of GYRO_MODES)
           for (const eyeMode of EYE_MODES) {
             const state = {
-              groups: [], dropdowns: [], sightPins: flag, clearArmed: flag, gamepad: flag ? 'Wireless Controller Pro' : 'auto', aimSensitivity: AIM_SENSITIVITY.max,
+              groups: [], dropdowns: [], theme: 'light', sightPins: flag, clearArmed: flag, gamepad: flag ? 'Wireless Controller Pro' : 'auto', aimSensitivity: AIM_SENSITIVITY.max,
               invertY: flag, gyroMode, gyroSensitivity: GYRO_SENSITIVITY.max, camera: flag ? 'x' : '', eyeMode, eyeSensitivity: EYE_SENSITIVITY.max, eyeSmoothing: EYE_SMOOTHING.max, headMode: flag ? 'window' : 'move', headParallax: HEAD_PARALLAX.max, headWindow: HEAD_WINDOW.max, gameFov: GAME_FOV.max, view,
               stereoDepth: STEREO_DEPTH.max, stereoConvergence: STEREO_CONVERGENCE.max, background, skybox: 'space', solidColor: '#ffffff', vsync: flag, xrResolution: 1, volume: 1, vibration: VIBRATION.max,
               textSize: TEXT_SIZE.max, controllerGuide: flag, handedness: flag ? 'left' : 'right', turning: flag ? 'snap' : 'smooth', arrowPath: flag, bowSway: BOW_SWAY.max, movement: flag ? 'teleport' : 'smooth',
@@ -602,8 +610,8 @@ function labelSets(env) {
   labels.add('Gyro Controller: Not Found');
   labels.add('Gyro Controller: No Gyro in It');
   labels.add('Gyro Controller: PS4-Style Controller');
-  for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
   for (const name of ['Gyro Turning', 'Head Turning', 'Head Tracking']) labels.add(name);
+  for (const theme of THEMES) labels.add(`Theme: ${themeLabel(theme)}`);
   for (const c of COURSES) labels.add(`Course: ${c.name}`);
   for (const s of SKIES) labels.add(`Skybox: ${s.label}`);
   return { labels: [...labels], sliderNames: [...sliderNames] };

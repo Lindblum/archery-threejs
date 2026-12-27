@@ -6,7 +6,7 @@
 // HMD Stereo) the game draws Options and the cards on panels of its own (game/xr.js), from the same
 // models; the aiming settings there are disabled, and the eye tracker and gyro are off.
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Hud, { cardAct, useMenuKeys } from './Hud.jsx';
 import EyeWizard from './eye/EyeWizard.jsx';
 import HeadWizard from './eye/HeadWizard.jsx';
@@ -22,9 +22,11 @@ import { addToBoard, clearBoard, lastName, loadBoard, makesBoard } from './game/
 import { COURSES, PRACTICE, courseById } from './game/course.js';
 import { getLastInput, subscribeLastInput, watchXRInput } from './controlsGuide.js';
 import { headerIcons } from './headerLabel.js';
+import { applyTheme, getTheme, subscribeTheme } from './theme.js';
 import Icon from './Icon.jsx';
 import { PERFORMANCE_TOGGLE, getPerf, performancePanel, setPerf, subscribePerf, watchPerf } from './perf.js';
 import { initSound, playPauseChime, playTick, setVolume } from './sound.js';
+import { useViewKeys } from './viewKeys.js';
 import {
   AIM_SENSITIVITY,
   ALLOW_CAMERAS,
@@ -89,6 +91,7 @@ const DEFAULTS = {
   camera: '',
   eyeMode: 'off',
   headMode: 'off',
+  theme: null, // (none chosen: the system's light or dark, theme.js)
   view: 'normal',
   background: 'skybox',
   skybox: 'space',
@@ -103,7 +106,7 @@ const DEFAULTS = {
   ...Object.fromEntries(Object.entries(SLIDERS).map(([k, spec]) => [k, spec.default])),
 };
 const TOGGLES = ['sightPins', 'invertY', 'vsync', 'arrowPath'];
-const DROPDOWNS = { game: ['course'], controls: ['gamepad', 'gyroMode', 'camera', 'eyeMode', 'headMode'], display: ['view', 'background', 'skybox'] };
+const DROPDOWNS = { game: ['course'], controls: ['gamepad', 'gyroMode', 'camera', 'eyeMode', 'headMode'], display: ['theme', 'view', 'background', 'skybox'] };
 const GROUPS = ['game', 'scores', 'controls', 'display', 'accessibility', 'about'];
 const SUBGROUPS = []; // (groups within a group: none now)
 
@@ -226,6 +229,8 @@ export default function App() {
 
   const set = (patch) => setSettings((s) => ({ ...s, ...patch }));
   useEffect(() => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)), [settings]);
+  useLayoutEffect(() => applyTheme(settings.theme), [settings.theme]);
+  const theme = useSyncExternalStore(subscribeTheme, getTheme);
   useEffect(() => initSound(), []);
   useEffect(() => setVolume(settings.volume), [settings.volume]);
   useEffect(() => document.documentElement.style.setProperty('--text-scale', settings.textSize), [settings.textSize]);
@@ -479,7 +484,7 @@ export default function App() {
   const labelEnv = useMemo(() => ({ views: env.views }), [env.views]);
   const labels = useMemo(() => possibleLabels(labelEnv), [labelEnv]);
   const sliderNames = useMemo(() => possibleSliderNames(labelEnv), [labelEnv]);
-  const menuState = { ...settings, textSize: textSizeDrag ?? settings.textSize, groups, dropdowns, clearArmed };
+  const menuState = { ...settings, theme, textSize: textSizeDrag ?? settings.textSize, groups, dropdowns, clearArmed };
   const items = open ? menuItems(menuState, env) : [];
   const optionsShown = optionsPanel({ open, items, labels, sliderNames });
   // (the View panel beneath Options, where a headset can be used: the headset, into XR; in XR, the monitor, out)
@@ -487,7 +492,7 @@ export default function App() {
   // (Performance, last: opened, watched and closed without pausing; perf.js, its frames measured by Game.js)
   const perf = useSyncExternalStore(subscribePerf, getPerf);
   const performanceShown = performancePanel({ open: settings.performanceOpen, perf });
-  const panels = [optionsShown, ...(viewShown ? [viewShown] : []), performanceShown];
+  const panels = [optionsShown, performanceShown, ...(viewShown ? [viewShown] : [])];
 
   const closeMenu = () => {
     setOpen(false);
@@ -626,6 +631,18 @@ export default function App() {
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
   useMenuKeys(selectRef);
+  // Alt + 2: Normal; Alt + 3: 3D: SBS (Half) (not while calibrating)
+  useViewKeys({
+    view: inXR ? 'hmd' : settings.view,
+    views: anyWizard ? [] : env.views,
+    pick: (next) => {
+      playTick();
+      if (inXR) {
+        viewAfterXR.current = next;
+        game.current?.exitXR();
+      } else set({ view: next });
+    },
+  });
   // a slider's drag let go off the slider: the text size takes (threejs-ui)
   useEffect(() => {
     if (textSizeDrag == null) return;
@@ -806,7 +823,6 @@ function RoundHud({ snap, icons }) {
         <span className="header-part">{snap.arrows} arrows</span>
       </div>
       {snap.phase === 'countdown' && <div className="countdown">{Math.ceil(snap.countdown)}</div>}
-      {snap.paused && <div className="hint">Paused</div>}
     </>
   );
 }
@@ -816,15 +832,12 @@ function RoundHud({ snap, icons }) {
 function PracticeHud({ snap, icons }) {
   if (!snap) return null;
   return (
-    <>
-      <div className="header-label">
-        <HeaderIcons icons={icons} />
-        <span className="header-part">
-          <b>Practice</b>
-        </span>
-      </div>
-      {snap.paused && <div className="hint">Paused</div>}
-    </>
+    <div className="header-label">
+      <HeaderIcons icons={icons} />
+      <span className="header-part">
+        <b>Practice</b>
+      </span>
+    </div>
   );
 }
 

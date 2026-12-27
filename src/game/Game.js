@@ -257,7 +257,6 @@ export class Game {
       arrows: r.arrows,
       result: r.result,
       locked: this.input.locked,
-      paused: this.paused,
       xr: this.xr.presenting,
     };
   }

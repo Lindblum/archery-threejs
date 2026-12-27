@@ -30,6 +30,7 @@ import { parseSlide, slideEndId } from '../menu.js';
 import { startCreak, wakeSound } from '../sound.js';
 import { getLastInput } from '../controlsGuide.js';
 import { drawHeaderLabel, headerIcons } from '../headerLabel.js';
+import { ui } from '../theme.js';
 
 export const XR_FULL_DRAW = 0.55; // m the string comes back, past the brace, at full draw
 const BRACE = 0.06; // (the string at rest, from the arrow's rest)
@@ -743,11 +744,11 @@ export class XRPlay {
             ? ['Practice']
             : [g.course.name, `${r.score} pts`];
     const icons = headerIcons({ view: 'vr', input: getLastInput() }); // (in XR: Gyro Turning and the head's are windowed only)
-    const text = icons.join() + '|' + lines.join('|') + (r.phase === 'playing' && r.time <= 10 ? '!' : '');
+    const text = ui.id + icons.join() + '|' + lines.join('|') + (r.phase === 'playing' && r.time <= 10 ? '!' : '');
     if (text === this.plaqueText) return;
     this.plaqueText = text;
     const low = r.phase === 'playing' && r.time <= 10;
-    drawHeaderLabel(this.plaque.canvas, { icons, lines, color: low ? '#ff7a66' : '#e8ecf6', mainPx: r.phase === 'countdown' ? 96 : 64 }, () => (this.plaqueText = '')); // (an icon loaded: drawn again)
+    drawHeaderLabel(this.plaque.canvas, { icons, lines, color: low ? ui.warn : ui.text, mainPx: r.phase === 'countdown' ? 96 : 64 }, () => (this.plaqueText = '')); // (an icon loaded: drawn again)
     this.plaque.texture.needsUpdate = true;
   }
 

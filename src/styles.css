@@ -1,9 +1,5 @@
 :root {
-  color-scheme: dark;
-  --panel: rgba(10, 14, 28, 0.72);
-  --border: rgba(255, 255, 255, 0.14);
-  --text: #e8ecf6;
-  --muted: #9aa3b8;
+  /* (the colours, --text, --panel, --border, --muted, --ui-ink, --ui-accent, --ui-well-bg…, are Display → Theme's: set by theme.js) */
   --text-scale: 1; /* Options → Accessibility → Text Size (set by App) */
   /* the shared panel tokens (see ../threejs-ui/README.md): one gap between every field, at every level */
   --ui-gap: 6px; /* between fields, and between panels in the column */
@@ -15,8 +11,6 @@
   --ui-icon: calc(20px * var(--text-scale)); /* every field icon, the corner toggles' too */
   --ui-radius: 8px;
   --ui-panel-radius: 12px;
-  --ui-well-bg: rgba(0, 0, 0, 0.22); /* readouts, logs, text boxes */
-  --ui-well-border: rgba(255, 255, 255, 0.16);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
@@ -33,7 +27,7 @@ html, body, #root {
 
 canvas { display: block; touch-action: none; }
 
-/* Options, the View panel beneath it, then Performance, in the top-left corner */
+/* Options, Performance beneath it, then the View panel, in the top-left corner */
 /* the game paused (Options or a calibration open): all beneath the panels dimmed (threejs-ui README) */
 .menu-dim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.25); pointer-events: none; }
 .hud-stack {
@@ -96,13 +90,13 @@ canvas { display: block; touch-action: none; }
 button {
   font: inherit;
   color: var(--text);
-  background: rgba(255, 255, 255, 0.08);
+  background: rgb(var(--ui-ink) / 0.08);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 10px;
   cursor: pointer;
 }
-button:hover { background: rgba(90, 160, 255, 0.3); }
+button:hover { background: rgb(var(--ui-accent) / 0.3); }
 
 /* options: equal-width grey buttons, one per setting, "icon  Name: Value" */
 .menu-items { display: flex; flex-direction: column; gap: var(--ui-gap); }
@@ -121,12 +115,12 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
   min-height: var(--ui-field-h);
   padding: var(--ui-pad-y) var(--ui-pad-x);
   border-radius: var(--ui-radius);
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.14);
+  background: rgb(var(--ui-ink) / 0.09);
+  border-color: rgb(var(--ui-ink) / 0.14);
   text-align: left;
   font-size: calc(14px * var(--text-scale));
 }
-.menu-btn:hover:not(:disabled) { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
+.menu-btn:hover:not(:disabled) { background: rgb(var(--ui-accent) / 0.3); border-color: rgb(var(--ui-accent) / 0.7); }
 .menu-btn:disabled,
 .menu-btn[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 .menu-btn .label { display: flex; flex: 1; gap: 18px; justify-content: space-between; min-width: 0; white-space: nowrap; line-height: 1.25; }
@@ -136,7 +130,7 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
 .menu-btn.menu-slider { cursor: default; }
 .menu-btn.menu-slider.disabled { opacity: 0.45; }
 .menu-slider input[type='range']:disabled { cursor: default; }
-.menu-slider input[type='range'] { flex: none; width: calc(120px * var(--text-scale)); margin: 0; accent-color: #5aa0ff; cursor: pointer; }
+.menu-slider input[type='range'] { flex: none; width: calc(120px * var(--text-scale)); margin: 0; accent-color: rgb(var(--ui-accent)); cursor: pointer; }
 .menu-sizer .menu-slider input[type='range'] { visibility: hidden; }
 
 /* a colour setting: its label, then a swatch opening the colour picker */
@@ -147,7 +141,7 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
   width: calc(34px * var(--text-scale));
   height: calc(20px * var(--text-scale));
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.5);
+  border: 1px solid rgb(var(--ui-ink) / 0.5);
   border-radius: 4px;
   background: none;
   cursor: pointer;
@@ -179,25 +173,25 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
   row-gap: 2px;
   contain: inline-size; /* (a long address wraps; it doesn't widen the panel) */
   padding: var(--ui-pad-y) var(--ui-pad-x);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--ui-well-border);
   border-radius: var(--ui-radius);
-  background: rgba(0, 0, 0, 0.22);
+  background: var(--ui-well-bg);
   font-size: calc(13px * var(--text-scale));
   line-height: 1.4;
 }
 /* (About's: to copy the version) */
 .menu-well.selectable { user-select: text; cursor: text; }
-.menu-well a { color: #8fbcff; border-radius: 3px; text-underline-offset: 2px; }
-.menu-well a:hover { color: #fff; }
-.menu-well a:focus-visible { outline: 2px solid #5aa0ff; outline-offset: 2px; }
+.menu-well a { color: var(--ui-link); border-radius: 3px; text-underline-offset: 2px; }
+.menu-well a:hover { color: var(--text); }
+.menu-well a:focus-visible { outline: 2px solid rgb(var(--ui-accent)); outline-offset: 2px; }
 .menu-well .well-name { color: var(--muted); font-weight: 600; }
 .menu-well .well-value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 /* a bar at a row's right (the Performance panel's): a slider's track, filled to its share, reddish while bad; slides between updates (perf.js sends them once a second) */
 .menu-well .well-value.metered { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-pad-x); }
-.menu-well .well-value.warn { color: #ff8a8a; }
-.menu-meter { flex: 0 1 auto; width: calc(120px * var(--text-scale)); height: calc(8px * var(--text-scale)); border-radius: 999px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
-.menu-meter > span { display: block; height: 100%; border-radius: inherit; background: #5aa0ff; transition: width 0.5s linear, background-color 0.3s; }
-.well-value.warn .menu-meter > span { background: #ff5a5a; }
+.menu-well .well-value.warn { color: var(--ui-warn); }
+.menu-meter { flex: 0 1 auto; width: calc(120px * var(--text-scale)); height: calc(8px * var(--text-scale)); border-radius: 999px; background: rgb(var(--ui-ink) / 0.18); overflow: hidden; }
+.menu-meter > span { display: block; height: 100%; border-radius: inherit; background: rgb(var(--ui-accent)); transition: width 0.5s linear, background-color 0.3s; }
+.well-value.warn .menu-meter > span { background: var(--ui-warn-bar); }
 /* Location → Search: a text field in a field's row */
 .menu-search { cursor: text; }
 .menu-search input {
@@ -211,9 +205,9 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
   font: inherit;
   outline: none;
 }
-.menu-search input::placeholder { color: rgba(255, 255, 255, 0.6); }
+.menu-search input::placeholder { color: rgb(var(--ui-ink) / 0.6); }
 .menu-search .value { flex: none; color: var(--muted); }
-.menu-btn.menu-search:has(input:focus) { border-color: rgba(255, 255, 255, 0.4); }
+.menu-btn.menu-search:has(input:focus) { border-color: rgb(var(--ui-ink) / 0.4); }
 /* the places found: one to a row (long names) */
 .menu-options.wide { grid-template-columns: minmax(0, 1fr); }
 /* the hidden field the headset's keyboard types into, in XR: focusable, but out of sight */
@@ -236,13 +230,13 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
   min-height: calc(26px * var(--text-scale));
   padding: 2px var(--ui-pad-x);
   border-radius: var(--ui-radius);
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(255, 255, 255, 0.1);
+  background: rgb(var(--ui-ink) / 0.05);
+  border-color: rgb(var(--ui-ink) / 0.1);
   text-align: left;
   font-size: calc(13.5px * var(--text-scale));
 }
-.menu-option:hover:not(:disabled) { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
-.menu-option.selected { background: rgba(90, 160, 255, 0.28); border-color: rgba(90, 160, 255, 0.7); } /* (the focus ring's blue, #5aa0ff: physics-sandbox's) */
+.menu-option:hover:not(:disabled) { background: rgb(var(--ui-accent) / 0.3); border-color: rgb(var(--ui-accent) / 0.7); }
+.menu-option.selected { background: rgb(var(--ui-accent) / 0.28); border-color: rgb(var(--ui-accent) / 0.7); } /* (the focus ring's colour) */
 .menu-option:disabled { opacity: 0.45; cursor: default; }
 .menu-option .option-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon { display: inline-flex; flex: none; align-items: center; line-height: 0; }
@@ -251,7 +245,7 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
 
 .note { margin: 8px 0 0; color: var(--muted); font-size: calc(12px * var(--text-scale)); line-height: 1.45; }
 
-.note.error { color: #ff9b8a; }
+.note.error { color: var(--ui-warn); }
 
 
 /* the panel never runs off the screen: its header stays, the buttons scroll */
@@ -291,7 +285,7 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
+  scrollbar-color: rgb(var(--ui-ink) / 0.3) transparent;
 }
 
 /* Cardboard stereo view */
@@ -315,7 +309,7 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
   height: 40px;
   padding: 0;
   border-radius: 50%;
-  background: rgba(10, 14, 28, 0.6);
+  background: var(--ui-label-bg);
   font-size: 18px;
 }
 
@@ -332,7 +326,7 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
 .hud button:focus-visible:not(:disabled),
 .card button:focus-visible,
 .card .name-input:focus-visible,
-.menu-btn:has(input:focus-visible) { background: rgba(90, 160, 255, 0.42); border-color: rgba(90, 160, 255, 0.9); outline: 2px solid #5aa0ff; outline-offset: -2px; }
+.menu-btn:has(input:focus-visible) { background: rgb(var(--ui-accent) / 0.42); border-color: rgb(var(--ui-accent) / 0.9); outline: 2px solid rgb(var(--ui-accent)); outline-offset: -2px; }
 
 /* Options → Controls: the drawing of what the input last touched does (controlsGuide.js) */
 /* Controls' drawing: in a well, as every read-only panel, as wide as the settings above it */
@@ -357,6 +351,9 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
 
 /* ---------------- archery-threejs ---------------- */
 
+/* dark in every theme, so what's on them is as in Dark: the whole-window dots, and the notice when the game stops */
+.stopped, .eye-wizard.points { --text: #e8ecf6; --muted: #9aa3b8; --ui-ink: 255 255 255; --border: rgba(255, 255, 255, 0.14); color: var(--text); }
+
 .game-root { position: fixed; inset: 0; overflow: hidden; }
 .game-view { position: absolute; inset: 0; }
 .game-view canvas { width: 100%; height: 100%; }
@@ -379,7 +376,7 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
   min-height: var(--ui-field-h);
   padding: 0 var(--ui-pad-x);
   box-sizing: border-box;
-  background: rgba(10, 14, 28, 0.85);
+  background: var(--ui-label-bg);
   border: 1px solid var(--border);
   border-radius: var(--ui-radius);
   backdrop-filter: blur(10px);
@@ -390,7 +387,7 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
 }
 /* its parts after the first, each behind a | divider (as the icons' divider) */
 .header-label > * + .header-part { padding: 3px 0 3px var(--ui-gap); border-left: 1px solid var(--border); } /* (the divider as tall as the icons' one) */
-.header-part.time.low { color: #ff7a66; }
+.header-part.time.low { color: var(--ui-warn); }
 .countdown {
   position: fixed;
   top: 38%;
@@ -400,18 +397,6 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
   font-weight: 800;
   color: #fff;
   text-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
-  pointer-events: none;
-}
-.hint {
-  position: fixed;
-  bottom: 18%;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: var(--ui-pad-y) 12px;
-  background: var(--panel);
-  border-radius: var(--ui-radius);
-  font-size: calc(13px * var(--text-scale));
-  color: var(--text);
   pointer-events: none;
 }
 
@@ -439,19 +424,19 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
 .card .muted { color: var(--muted); }
 .card-buttons { display: flex; flex-wrap: wrap; gap: var(--ui-gap); margin-top: 4px; }
 .card-buttons .menu-btn { width: auto; flex: 1 1 auto; justify-content: center; gap: 6px; }
-.menu-btn.primary { background: rgba(90, 160, 255, 0.24); border-color: rgba(90, 160, 255, 0.7); }
-.menu-btn.primary:hover:not(:disabled) { background: rgba(90, 160, 255, 0.38); }
+.menu-btn.primary { background: rgb(var(--ui-accent) / 0.24); border-color: rgb(var(--ui-accent) / 0.7); }
+.menu-btn.primary:hover:not(:disabled) { background: rgb(var(--ui-accent) / 0.38); }
 kbd {
   display: inline-block;
   min-width: 1.6em;
   padding: 0 5px;
-  border: 1px solid rgba(255, 255, 255, 0.3);
+  border: 1px solid rgb(var(--ui-ink) / 0.3);
   border-bottom-width: 2px;
   border-radius: 5px;
   font: 600 calc(11.5px * var(--text-scale)) / 1.5 system-ui, sans-serif;
   text-align: center;
   color: var(--text);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgb(var(--ui-ink) / 0.06);
 }
 .big-score { font-size: calc(56px * var(--text-scale)); font-weight: 800; text-align: center; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .name-input {
@@ -459,8 +444,8 @@ kbd {
   min-height: var(--ui-field-h);
   padding: var(--ui-pad-y) var(--ui-pad-x);
   border-radius: var(--ui-radius);
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgb(var(--ui-ink) / 0.4);
+  background: var(--ui-well-bg);
   color: var(--text);
   font: inherit;
   outline: none;
@@ -537,13 +522,13 @@ kbd {
 .eye-map { background: #05070d; border: 1px solid var(--ui-well-border); cursor: grab; touch-action: none; }
 .eye-map:active { cursor: grabbing; }
 .eye-face { text-align: center; color: var(--muted); font-size: calc(14px * var(--text-scale)); }
-.eye-face.move { color: #ffc85a; font-weight: 600; } /* which way to move the head */
-.eye-face.ok { color: #4fd8a8; }
+.eye-face.move { color: var(--ui-caution); font-weight: 600; } /* which way to move the head */
+.eye-face.ok { color: var(--ui-good); }
 .eye-wizard-message { position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%); margin: 0; color: #ff9b8a; font-size: calc(14px * var(--text-scale)); }
 .eye-wizard .note { margin: 0; font-size: calc(14px * var(--text-scale)); } /* (the menu's text size, × Accessibility → Text Size) */
 /* Calibrate Head Tracking: how far the lean asked for has gone (full: far enough; then held) */
 .head-progress { height: 6px; border-radius: 3px; background: var(--ui-well-bg); border: 1px solid var(--ui-well-border); overflow: hidden; }
-.head-progress > div { height: 100%; background: #ffc85a; transition: width 0.1s linear; }
+.head-progress > div { height: 100%; background: var(--ui-caution); transition: width 0.1s linear; }
 
 .header-icons {
   display: flex;

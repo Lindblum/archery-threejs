@@ -34,6 +34,11 @@ import calApplySvg from 'lineicons/assets/svgs/regular/check.svg?raw';
 import calRedoSvg from 'lineicons/assets/svgs/regular/refresh-circle-1-clockwise.svg?raw';
 import calCancelSvg from 'lineicons/assets/svgs/regular/arrow-left.svg?raw';
 import mouse from 'lineicons/assets/svgs/regular/mouse-2.svg?raw';
+import themeSvg from 'lineicons/assets/svgs/regular/colour-palette-3.svg?raw';
+import themeLightSvg from 'lineicons/assets/svgs/regular/sun-1.svg?raw';
+import themeDarkSvg from 'lineicons/assets/svgs/regular/moon-half-right-5.svg?raw';
+import themeGreenSvg from 'lineicons/assets/svgs/regular/leaf-1.svg?raw';
+import themePinkSvg from 'lineicons/assets/svgs/regular/heart.svg?raw';
 import bowSwaySvg from 'lineicons/assets/svgs/regular/hand-stop.svg?raw';
 
 // Lineicons ship with a fixed fill; recolour to follow the surrounding text.
@@ -307,6 +312,11 @@ const ICONS = {
   calRedo: recolour(calRedoSvg),
   calCancel: recolour(calCancelSvg),
   bowSway: recolour(bowSwaySvg),
+  theme: recolour(themeSvg),
+  themeLight: recolour(themeLightSvg),
+  themeDark: recolour(themeDarkSvg),
+  themeGreen: recolour(themeGreenSvg),
+  themePink: recolour(themePinkSvg),
 };
 
 /** An icon as a standalone SVG in a fixed colour, for drawing onto a canvas. */

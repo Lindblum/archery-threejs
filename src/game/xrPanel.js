@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { iconSvg } from '../Icon.jsx';
 import { parseSlide, settingItems, slideId, snapToSlider, splitLabel } from '../menu.js';
 import { guideImage } from '../controlsGuide.js';
+import { subscribeTheme, ui } from '../theme.js';
 
 const W = 1000; // canvas px of the reference width...
 const WIDTH_M = 0.44; // ...which is this many metres
@@ -54,7 +55,6 @@ const wellHeight = (rows) => 2 * WELL_PAD + rows.reduce((n, row) => n + rowLines
 const METER_EASE = 6; // per second: how quickly a row's bar closes on its value (most of the way between two of perf.js's updates)
 const TRACK = 280;
 const KNOB = 17;
-const SLIDER_BLUE = '#5aa0ff';
 const SLAB_DEPTH_M = 0.01;
 const SLAB_GAP_M = 0.0005;
 const FRAME_RADIUS = 40;
@@ -63,12 +63,13 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 const iconImages = new Map();
 function iconImage(name, onLoad) {
-  if (!iconImages.has(name)) {
+  const key = `${ui.strong} ${name}`; // (one for each theme's colour)
+  if (!iconImages.has(key)) {
     const img = new Image();
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(iconSvg(name))}`;
-    iconImages.set(name, img);
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(iconSvg(name, ui.strong))}`;
+    iconImages.set(key, img);
   }
-  const img = iconImages.get(name);
+  const img = iconImages.get(key);
   if (!img.complete) img.addEventListener('load', onLoad, { once: true });
   return img;
 }
@@ -187,9 +188,9 @@ function centredText(ctx, text, x, cy) {
 /** A well's dark framed box. */
 function drawWellFrame(ctx, r) {
   roundRect(ctx, r.x, r.y, r.w, r.h, 18);
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+  ctx.fillStyle = ui.well;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.strokeStyle = ui.wellBorder;
   ctx.lineWidth = 2;
   ctx.stroke();
 }
@@ -208,7 +209,7 @@ function drawWell(ctx, r, shown) {
     const { meter, warn } = row[2] ?? {};
     const cy = (i) => r.y + WELL_PAD + (line + i + 0.5) * KV_ROW;
     ctx.font = KV_FONT;
-    ctx.fillStyle = 'rgba(232, 236, 246, 0.6)';
+    ctx.fillStyle = ui.muted;
     centredText(ctx, fit(ctx, name, nameW), r.x + WELL_PAD, cy(0));
     ctx.font = KV_VALUE_FONT;
     if (meter != null) {
@@ -219,11 +220,11 @@ function drawWell(ctx, r, shown) {
         ctx.fillStyle = fill;
         ctx.fill();
       };
-      track(TRACK, 'rgba(255, 255, 255, 0.25)');
+      track(TRACK, ui.ink(0.25));
       const full = Math.min(1, shown?.(name) ?? meter) * TRACK;
-      if (full > 1) track(full, warn ? '#ff5a5a' : SLIDER_BLUE);
+      if (full > 1) track(full, warn ? ui.warnBar : ui.accent());
     }
-    ctx.fillStyle = warn ? '#ff8a8a' : '#e8ecf6';
+    ctx.fillStyle = warn ? ui.warn : ui.text;
     const texts = lines > 1 ? wrapText(String(value), room, KV_VALUE_FONT) : [String(value)];
     texts.forEach((text, i) => centredText(ctx, fit(ctx, text, meter != null ? room - TRACK - 24 : room), vx, cy(i)));
     line += lines;
@@ -232,17 +233,21 @@ function drawWell(ctx, r, shown) {
 
 function drawButtonFrame(ctx, r, { hot, disabled, primary }) {
   roundRect(ctx, r.x, r.y, r.w, r.h, 18);
-  ctx.fillStyle = disabled ? 'rgba(255, 255, 255, 0.04)' : hot ? 'rgba(90, 160, 255, 0.42)' : primary ? 'rgba(90, 160, 255, 0.28)' : 'rgba(255, 255, 255, 0.10)';
+  ctx.fillStyle = disabled ? ui.ink(0.04) : hot ? ui.accent(0.42) : primary ? ui.accent(0.28) : ui.ink(0.10);
   ctx.fill();
-  ctx.strokeStyle = hot ? '#5aa0ff' : primary ? 'rgba(90, 160, 255, 0.8)' : 'rgba(255, 255, 255, 0.16)';
+  ctx.strokeStyle = hot ? ui.accent() : primary ? ui.accent(0.8) : ui.ink(0.16);
   ctx.lineWidth = hot ? 4 : 2;
   ctx.stroke();
 }
 
 const SLAB_MATERIALS = [
-  new THREE.MeshBasicMaterial({ color: 0x1c2230, transparent: true, opacity: 0.8, depthWrite: false }),
-  new THREE.MeshBasicMaterial({ color: 0x5a6782, transparent: true, opacity: 0.9, depthWrite: false }),
+  new THREE.MeshBasicMaterial({ color: ui.slab, transparent: true, opacity: 0.8, depthWrite: false }),
+  new THREE.MeshBasicMaterial({ color: ui.slabEdge, transparent: true, opacity: 0.9, depthWrite: false }),
 ];
+subscribeTheme(() => {
+  SLAB_MATERIALS[0].color.set(ui.slab);
+  SLAB_MATERIALS[1].color.set(ui.slabEdge);
+});
 
 function slabGeometry(w, h) {
   const r = Math.min(FRAME_RADIUS * PX_M, w / 2, h / 2);
@@ -323,7 +328,7 @@ export class XRPanel {
     const m = this.model;
     if (!m) return;
     const statusLines = (Array.isArray(m.status) ? m.status : [m.status]).filter(Boolean);
-    const key = JSON.stringify([m.title, m.open, statusLines, m.items, m.labels, m.minWidth, this.hover, this.scroll, this.redraws]);
+    const key = JSON.stringify([ui.id, m.title, m.open, statusLines, m.items, m.labels, m.minWidth, this.hover, this.scroll, this.redraws]);
     if (key === this.key && !force) return;
     this.key = key;
     const lines = statusLines.length;
@@ -380,17 +385,17 @@ export class XRPanel {
     const hovered = this.hover;
     ctx.clearRect(0, 0, width, height);
     roundRect(ctx, 4, 4, width - 8, height - 8, 40);
-    ctx.fillStyle = 'rgba(12, 16, 28, 0.9)';
+    ctx.fillStyle = ui.panelXR;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.strokeStyle = ui.ink(0.18);
     ctx.lineWidth = 4;
     ctx.stroke();
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = ui.strong;
     ctx.font = TITLE_FONT;
     if (m.open) centredText(ctx, fit(ctx, m.title, width - 2 * PAD - TOGGLE - 24), PAD + TOGGLE + 24, TITLE_Y);
     if (m.open && statusLines.length) {
-      ctx.fillStyle = 'rgba(232, 236, 246, 0.6)';
+      ctx.fillStyle = ui.muted;
       ctx.font = `400 26px ${FONT}`;
       statusLines.forEach((line, i) => centredText(ctx, fit(ctx, line, width - 2 * PAD), PAD, TITLE_Y + 34 + LINE_H * (i + 0.5)));
     }
@@ -421,9 +426,9 @@ export class XRPanel {
         const { option } = r;
         roundRect(ctx, r.x, r.y, r.w, r.h, 14);
         const hot = option.id === hovered && !option.disabled;
-        ctx.fillStyle = hot ? 'rgba(90, 160, 255, 0.42)' : option.selected ? 'rgba(90, 160, 255, 0.28)' : 'rgba(255, 255, 255, 0.05)';
+        ctx.fillStyle = hot ? ui.accent(0.42) : option.selected ? ui.accent(0.28) : ui.ink(0.05);
         ctx.fill();
-        ctx.strokeStyle = hot ? 'rgba(90, 160, 255, 0.9)' : option.selected ? 'rgba(90, 160, 255, 0.7)' : 'rgba(255, 255, 255, 0.12)';
+        ctx.strokeStyle = hot ? ui.accent(0.9) : option.selected ? ui.accent(0.7) : ui.ink(0.12);
         ctx.lineWidth = hot ? 4 : 2;
         ctx.stroke();
         ctx.globalAlpha = option.disabled ? 0.4 : 1;
@@ -433,7 +438,7 @@ export class XRPanel {
           if (img.complete && img.naturalWidth) ctx.drawImage(img, tx, r.y + (r.h - OPTION_ICON) / 2, OPTION_ICON, OPTION_ICON);
           tx += OPTION_ICON + OPTION_ICON_GAP;
         }
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = ui.strong;
         ctx.font = OPTION_FONT;
         centredText(ctx, fit(ctx, option.label, r.x + r.w - INSET - tx - (option.selected ? CHECK + 10 : 0)), tx, r.y + r.h / 2);
         if (option.selected) {
@@ -453,7 +458,7 @@ export class XRPanel {
         if (img.complete && img.naturalWidth) ctx.drawImage(img, r.x + INSET, r.y + (r.h - ICON) / 2, ICON, ICON);
         tx += ICON + ICON_GAP;
       }
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = ui.strong;
       ctx.font = BUTTON_FONT;
       let right = r.x + r.w - INSET;
       if (item.slider) {
@@ -463,27 +468,27 @@ export class XRPanel {
         const ty = r.y + r.h / 2;
         ctx.lineCap = 'round';
         ctx.lineWidth = 10;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.strokeStyle = ui.ink(0.25);
         ctx.beginPath();
         ctx.moveTo(x0, ty);
         ctx.lineTo(x1, ty);
         ctx.stroke();
-        ctx.strokeStyle = SLIDER_BLUE;
+        ctx.strokeStyle = ui.accent();
         ctx.beginPath();
         ctx.moveTo(x0, ty);
         ctx.lineTo(kx, ty);
         ctx.stroke();
         if (hot) {
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+          ctx.fillStyle = ui.ink(0.5);
           ctx.beginPath();
           ctx.arc(kx, ty, KNOB + 7, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.fillStyle = SLIDER_BLUE;
+        ctx.fillStyle = ui.accent();
         ctx.beginPath();
         ctx.arc(kx, ty, KNOB, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#ffffff'; // (the label white again after the knob's blue)
+        ctx.fillStyle = ui.strong; // (the label white again after the knob's blue)
         right = x0 - 24;
       }
       const list = item.group ?? item.dropdown;
@@ -521,10 +526,10 @@ export class XRPanel {
       }
       const x = bar.track.x + (bar.track.w - BAR) / 2;
       roundRect(ctx, x, bar.track.y, BAR, bar.track.h, BAR / 2);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fillStyle = ui.ink(0.08);
       ctx.fill();
       roundRect(ctx, x, bar.thumb.y, BAR, bar.thumb.h, BAR / 2);
-      ctx.fillStyle = hovered === SCROLL_TRACK ? 'rgba(255, 255, 255, 0.7)' : 'rgba(255, 255, 255, 0.4)';
+      ctx.fillStyle = hovered === SCROLL_TRACK ? ui.ink(0.7) : ui.ink(0.4);
       ctx.fill();
     }
     this.texture.needsUpdate = true;
