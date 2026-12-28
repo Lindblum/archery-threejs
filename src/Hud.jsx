@@ -5,6 +5,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { playTick } from './sound.js';
+import { useKeepPlace } from './keepPlace.js';
 import { MENU_TOGGLE, colorId, menuNav, menuPointer, settingItems, slideEndId, slideId, splitLabel } from './menu.js';
 
 // The windowed panels with the keys that move you (the sticks' stand-ins),
@@ -320,6 +321,7 @@ function MenuList({ items, onSelect }) {
       <Fragment key={item.id}>
         <button
           className="menu-btn"
+          data-id={item.id}
           disabled={item.disabled}
           title={item.title}
           aria-expanded={item.group || item.dropdown ? open : undefined}
@@ -343,6 +345,7 @@ function MenuList({ items, onSelect }) {
               <button
                 key={option.id}
                 className={`menu-option${option.selected ? ' selected' : ''}`}
+                data-id={option.id}
                 role="option"
                 aria-selected={option.selected}
                 disabled={option.disabled}
@@ -441,6 +444,7 @@ export default function Hud({ panels, onSelect, error, sbs, resizable }) {
   const [perfSize, setPerfSize] = usePanelSize(PERFORMANCE_SIZE_KEY);
   useClickOutside(panel, panels[0].open, () => onSelect(MENU_TOGGLE));
   useMirroredScroll(panel, sbs);
+  useKeepPlace(panel, panels[0].open, MENU_CONTROLS);
   // Options opened, or open as the page starts: its button (top left) lit, the keys and the gamepad stepping on from it
   // (threejs-ui; the button's drawn anew as the panel opens, so the focus it had is gone). In 3D: SBS, the left eye's copy.
   const wasOpen = useRef(false);

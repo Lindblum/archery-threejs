@@ -54,7 +54,7 @@ Results and top scores record the aim assists used.
 
 - **Gyro Turning** (Off / While Drawn / Always): read over WebHID (Chrome-based browsers): DualShock 4,
   DualSense, Switch Pro, Joy-Cons. Rest bias is removed automatically.
-- **Camera**: the webcam for the features below. **Camera Tracking** (C) is their panel: the camera's picture,
+- **Camera**: the webcam for the features below. **Camera Tracking** (Alt+C) is their panel: the camera's picture,
   **Set Home Position** (R3; pressed looking at the screen, it keeps where you are and the way you face, so the
   camera can sit anywhere), Camera FoV, and both features' finer settings. Nothing to calibrate.
 - **Head Tracking** (On / Off): the game camera follows your head from home, × Motion Multiplier, steadied by

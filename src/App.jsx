@@ -529,8 +529,8 @@ export default function App() {
       } else if (e.code === 'Space' && cardNav.primary && !open) {
         e.preventDefault();
         if (!cardNav.act?.('press')) cardNav.primary(); // (the button lit, or the card's main one)
-      } else if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey && !inXR && settings.camera) {
-        // C: Camera Tracking
+      } else if (e.code === 'KeyC' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !inXR && settings.camera) {
+        // Alt + C: Camera Tracking
         e.preventDefault();
         openCameraPanel();
       } else if (e.code === 'KeyP' && !e.altKey && cardNav.tertiary && !open) {
@@ -579,6 +579,9 @@ export default function App() {
     headTracking: tracking.headTracking,
   });
   const playing = phase === 'playing' || phase === 'countdown';
+  // what's gone wrong, at the foot of Options (threejs-ui README, Errors): XR's, then the camera's, one a line
+  const cameraTrouble = cameraPanel ? null : tracking.error || tracking.cameraError; // (its panel, open, says it itself)
+  const menuError = [xrProblem && `XR: ${xrProblem}`, cameraTrouble && `Camera: ${cameraTrouble}`].filter(Boolean).join('\n') || null;
   return (
     <div className="game-root">
       <div className="game-view" ref={container} />
@@ -593,11 +596,8 @@ export default function App() {
       )}
       {/* paused: everything but the menu dimmed (threejs-ui); in XR the page isn't what's seen */}
       {paused && !inXR && <div className="menu-dim" aria-hidden="true" />}
-      <Hud panels={panels} onSelect={onSelect} sbs={sbs} resizable />
+      <Hud panels={panels} onSelect={onSelect} error={menuError} sbs={sbs} resizable />
       {cameraPanel && <CameraPanel key={settings.camera} tracker={tracker} settings={settings} onSetting={set} onClose={() => tracking.setOpen(false)} />}
-      {!cameraPanel && tracking.error && <p className="toast">Camera: {tracking.error}</p>}
-      {tracking.cameraError && open && <p className="toast">Camera: {tracking.cameraError}</p>}
-      {xrProblem && open && <p className="toast">XR: {xrProblem}</p>}
     </div>
   );
 }

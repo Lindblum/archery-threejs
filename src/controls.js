@@ -13,7 +13,7 @@ export const CONTROLS = {
       { keys: ['W', 'A', 'S', 'D'], action: 'Walk / strafe' },
       { keys: ['Shift'], action: 'Held: run (not while drawn)' },
       { keys: ['Space'], action: 'Start a round / save a score' },
-      { keys: ['C'], action: 'Camera Tracking' },
+      { keys: ['Alt', 'C'], action: 'Camera Tracking' },
       { keys: ['Enter', '/', 'Esc'], action: 'Options (Esc frees the mouse first)' },
       { keys: ['Alt', '2'], action: 'View Mode: Normal (2D)' },
       { keys: ['Alt', '3'], action: 'View Mode: 3D: SBS (Half)' },

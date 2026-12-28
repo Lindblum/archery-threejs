@@ -37,9 +37,11 @@ function vaneGeometry() {
 
 export function makeArrowMesh() {
   const arrow = new THREE.Group();
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(SHAFT_RADIUS, SHAFT_RADIUS, ARROW_LENGTH - 0.04, 8), new THREE.MeshStandardMaterial({ color: '#d9d2c3', roughness: 0.6 }));
+  // (from in the head to half way into the nock: ending flush with it, their two ends would flicker through each other)
+  const [front, back] = [0.04, ARROW_LENGTH - 0.008];
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(SHAFT_RADIUS, SHAFT_RADIUS, back - front, 8), new THREE.MeshStandardMaterial({ color: '#d9d2c3', roughness: 0.6 }));
   shaft.rotation.x = Math.PI / 2;
-  shaft.position.z = 0.04 + (ARROW_LENGTH - 0.04) / 2;
+  shaft.position.z = (front + back) / 2;
   arrow.add(shaft);
   const head = new THREE.Mesh(new THREE.ConeGeometry(SHAFT_RADIUS + 0.0022, 0.045, 8), new THREE.MeshStandardMaterial({ color: '#9aa1a8', metalness: 0.8, roughness: 0.3 }));
   head.rotation.x = -Math.PI / 2;
@@ -136,7 +138,7 @@ export class Bow {
       const bottom = limbCurve(-1, pull).v3;
       const pos = this.string.geometry.attributes.position;
       pos.setXYZ(0, top.x, top.y, top.z);
-      pos.setXYZ(1, 0.012, 0.022, nockZ);
+      pos.setXYZ(1, 0.012, 0.022, nockZ - 0.005); // (in the nock, not flush with its end)
       pos.setXYZ(2, bottom.x, bottom.y, bottom.z);
       pos.needsUpdate = true;
       this.string.geometry.computeBoundingSphere();
