@@ -59,8 +59,8 @@ Results and top scores record the aim assists used.
   camera can sit anywhere), Camera FoV, and both features' finer settings. Nothing to calibrate.
 - **Head Tracking** (On / Off): the game camera follows your head from home, × Motion Multiplier, steadied by
   Tracking Smoothing.
-- **Head Turning** (On / Off): the view turns the way you turn your face from home; the arrow still flies where
-  the bow points.
+- **Head Turning** (On / Off): the view turns with your face from home, × Turn Multiplier, on top of where the controls
+  point it: hold your face still and it stays, face home and it's back. The arrow still flies where the bow points.
 - **Only Track While Aiming** (On / Off): both of these only with the bow drawn. It's the game's own (`Game.js`),
   not part of `src/eye/`.
 - Within 10% of the edge of the camera's picture, a dashed orange outline shows where your head is, clearer the

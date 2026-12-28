@@ -262,7 +262,7 @@ export default function App() {
       invertY: settings.invertY,
       gyroMode: gyro && !inXR ? settings.gyroMode : 'off',
       gyroSensitivity: settings.gyroSensitivity,
-      eyeSensitivity: settings.eyeSensitivity,
+      turnMultiplier: settings.turnMultiplier,
       eyeSmoothing: settings.eyeSmoothing,
       headTracking: tracking.headTracking,
       headTurning: tracking.headTurning,
