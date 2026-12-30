@@ -11,6 +11,7 @@ import { iconSvg } from '../Icon.jsx';
 import { parseSlide, settingItems, slideId, snapToSlider, splitLabel } from '../menu.js';
 import { guideImage } from '../controlsGuide.js';
 import { subscribeTheme, ui } from '../theme.js';
+import { SWITCH_W, drawSwitch, isToggle, switchState } from '../toggle.js';
 
 const W = 1000; // canvas px of the reference width...
 const WIDTH_M = 0.44; // ...which is this many metres
@@ -106,7 +107,8 @@ function textWidth(text, font) {
 
 function labelWidth(label) {
   const { name, value } = splitLabel(label);
-  return value ? textWidth(`${name}:`, BUTTON_FONT) + VALUE_GAP + textWidth(value, BUTTON_FONT) : textWidth(name, BUTTON_FONT);
+  const least = switchState(value) ? SWITCH_W : 0;
+  return value ? textWidth(`${name}:`, BUTTON_FONT) + VALUE_GAP + Math.max(least, textWidth(value, BUTTON_FONT)) : textWidth(name, BUTTON_FONT);
 }
 
 const sliderTrack = (r) => ({ x0: r.x + r.w - INSET - KNOB - TRACK, x1: r.x + r.w - INSET - KNOB });
@@ -504,7 +506,8 @@ export class XRPanel {
         centredText(ctx, fit(ctx, nameText, r.w - 2 * INSET), r.x + r.w / 2, r.y + r.h / 2);
         ctx.textAlign = 'left';
       } else centredText(ctx, fit(ctx, nameText, right - tx), tx, r.y + r.h / 2);
-      if (value) {
+      if (isToggle(item)) drawSwitch(ctx, right, r.y + r.h / 2, value === 'On');
+      else if (value) {
         ctx.textAlign = 'right';
         centredText(ctx, fit(ctx, value, right - tx - ctx.measureText(nameText).width - VALUE_GAP), right, r.y + r.h / 2);
         ctx.textAlign = 'left';

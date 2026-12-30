@@ -7,6 +7,7 @@ import Icon from './Icon.jsx';
 import { playTick } from './sound.js';
 import { useKeepPlace } from './keepPlace.js';
 import { MENU_TOGGLE, colorId, menuNav, menuPointer, settingItems, slideEndId, slideId, splitLabel } from './menu.js';
+import { isToggle, switchState, toggleProps } from './toggle.js';
 
 // The windowed panels with the keys that move you (the sticks' stand-ins),
 // while the mouse is over a panel: they work the panel instead of the world,
@@ -190,13 +191,17 @@ export function useMenuKeys(selectRef) {
   }, [selectRef]);
 }
 
-/** "Name: Value": the name on the left, the value against the right edge. */
-function Label({ text }) {
+/** "Name: Value": the name on the left, the value against the right edge; `toggle`: an On or Off as a switch (toggle.js). */
+function Label({ text, toggle }) {
   const { name, value } = splitLabel(text);
   return (
     <span className="label">
       <span className="name">{value ? `${name}:` : name}</span>
-      {value && <span className="value">{value}</span>}
+      {value && (
+        <span className="value" data-switch={toggle ? switchState(value) : undefined}>
+          {value}
+        </span>
+      )}
     </span>
   );
 }
@@ -212,13 +217,13 @@ function MenuButtons({ items, labels, sliderNames = [], onSelect }) {
           sliderNames.includes(splitLabel(label).name) ? (
             <div key={label} className="menu-btn menu-slider">
               <Icon name="layers" />
-              <Label text={label} />
+              <Label text={label} toggle />
               <input type="range" tabIndex={-1} />
             </div>
           ) : (
             <div key={label} className="menu-btn">
               <Icon name="layers" />
-              <Label text={label} />
+              <Label text={label} toggle />
               <Icon name="dropdown" />
             </div>
           ),
@@ -325,10 +330,11 @@ function MenuList({ items, onSelect }) {
           disabled={item.disabled}
           title={item.title}
           aria-expanded={item.group || item.dropdown ? open : undefined}
+          {...toggleProps(item)}
           onClick={() => onSelect(item.id)}
         >
           <Icon name={item.icon} />
-          <Label text={item.label} />
+          <Label text={item.label} toggle={isToggle(item)} />
           {(item.group || item.dropdown) && <Icon name={open ? 'dropdownOpen' : 'dropdown'} />}
           {item.more && <Icon name="more" />}
         </button>
@@ -416,6 +422,36 @@ function useMirroredScroll(ref, active) {
   }, [ref, active]);
 }
 
+const TWINS = ['button', 'input', '.menu-well a', '.hud-resize'].map((field) => `${field}:not(.menu-sizer *)`).join(', ');
+/**
+ * ...and what's lit in one eye's copy (pointed at, or stepped to by the keys or the gamepad) is lit in the other's:
+ * `data-twin`, `hover` and / or `lit` (styles.css). Looked at each frame, as the panels are drawn anew.
+ */
+function useMirroredLight(active) {
+  useEffect(() => {
+    if (!active) return;
+    let frame = 0;
+    const look = () => {
+      frame = requestAnimationFrame(look);
+      for (const root of document.querySelectorAll('.sbs-eyes')) {
+        const eyes = [...root.querySelectorAll('.sbs-eye')].map((eye) => [...eye.querySelectorAll(TWINS)]);
+        if (eyes.length !== 2) continue;
+        eyes.forEach((fields, k) => {
+          fields.forEach((field, i) => {
+            const twin = eyes[1 - k][i];
+            const light = twin ? [twin.matches(':hover') && 'hover', twin.matches(':focus-visible') && 'lit'].filter(Boolean).join(' ') : '';
+            if (light === (field.dataset.twin ?? '')) return;
+            if (light) field.dataset.twin = light;
+            else delete field.dataset.twin;
+          });
+        });
+      }
+    };
+    look();
+    return () => cancelAnimationFrame(frame); // (out of 3D: SBS, both copies go)
+  }, [active]);
+}
+
 const HUD_SIZE_KEY = 'archery.hudSize';
 const PERFORMANCE_SIZE_KEY = 'archery.performanceSize';
 
@@ -444,6 +480,7 @@ export default function Hud({ panels, onSelect, error, sbs, resizable }) {
   const [perfSize, setPerfSize] = usePanelSize(PERFORMANCE_SIZE_KEY);
   useClickOutside(panel, panels[0].open, () => onSelect(MENU_TOGGLE));
   useMirroredScroll(panel, sbs);
+  useMirroredLight(Boolean(sbs));
   useKeepPlace(panel, panels[0].open, MENU_CONTROLS);
   // Options opened, or open as the page starts: its button (top left) lit, the keys and the gamepad stepping on from it
   // (threejs-ui; the button's drawn anew as the panel opens, so the focus it had is gone). In 3D: SBS, the left eye's copy.

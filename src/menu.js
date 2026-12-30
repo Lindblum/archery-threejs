@@ -201,7 +201,8 @@ export function menuItems(state, env) {
         'aimSensitivity',
         'invertY',
         'gyroMode',
-        'gyroSensitivity', // (Gyro Controller hidden: the pads have been found without it; 'findGyro' still works)
+        'findGyro',
+        'gyroSensitivity',
         'camera',
         // (the camera's features, each turned on by itself; home and their finer settings in one panel)
         'calibrate',
@@ -210,7 +211,7 @@ export function menuItems(state, env) {
         'trackAiming', // (this game's own, for both)
       ]),
     },
-    group('display', 'Display', 'display', ['theme', 'view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'gameFov', 'vsync', 'xrResolution']),
+    group('display', 'Display', 'display', ['theme', 'view', 'stereoDepth', 'stereoConvergence', 'background', 'skybox', 'solidColor', 'vsync', 'xrResolution', 'gameFov']),
     group('accessibility', 'Accessibility', 'accessibility', ['handedness', 'turning', 'movement', 'sightPins', 'arrowPath', 'bowSway', 'volume', 'vibration', 'textSize', 'controllerGuide']),
     // (read-only; its text can be selected, to copy the version)
     group('about', 'About', 'about', [{ id: 'about:well', well: aboutRows(MENU_TITLE), links: ABOUT_LINKS, selectable: true }]),
