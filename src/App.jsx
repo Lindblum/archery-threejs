@@ -579,7 +579,7 @@ export default function App() {
     headTracking: tracking.headTracking,
   });
   const playing = phase === 'playing' || phase === 'countdown';
-  // what's gone wrong, at the foot of Options (threejs-ui README, Errors): XR's, then the camera's, one a line
+  // what's gone wrong, at the foot of the Performance panel (threejs-ui README, Errors): XR's, then the camera's, one a line
   const cameraTrouble = cameraPanel ? null : tracking.error || tracking.cameraError; // (its panel, open, says it itself)
   const menuError = [xrProblem && `XR: ${xrProblem}`, cameraTrouble && `Camera: ${cameraTrouble}`].filter(Boolean).join('\n') || null;
   return (

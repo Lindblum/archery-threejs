@@ -539,7 +539,7 @@ function HudPanel({ panelRef, panels, onSelect, error, sizes, stretch }) {
   return (
     <div className="hud-stack" ref={panelRef}>
       {panels.map((panel, i) => (
-        <Panel key={panel.id} panel={panel} onSelect={onSelect} error={i === 0 ? error : null} {...sizes[panel.id]} stretch={stretch} />
+        <Panel key={panel.id} panel={panel} onSelect={onSelect} error={panel.id === 'performance' ? error : null} {...sizes[panel.id]} stretch={stretch} />
       ))}
     </div>
   );
